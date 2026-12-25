@@ -1,0 +1,7 @@
+{
+	"name": "change-review",
+	"version": "0.1.0",
+	"description": "Independent review of a change before it is merged: one agent reads the code without the author's story, one compares the change with the request, one tries to refute what they found",
+	"author": { "name": "diableroua" },
+	"keywords": ["code-review", "git", "pull-request", "merge"]
+}
