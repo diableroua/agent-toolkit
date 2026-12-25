@@ -27,27 +27,22 @@ sub folders {
 }
 
 # Lists what is in these folders, following no link: files with size and time,
-# links with their target. Undef when there is more than $most files.
+# links with their target, at every depth.
 sub walk {
-	my ($repo, $folders, %limit) = @_;
+	my ($repo, $folders) = @_;
 	my %found = (files => {}, links => {}, bytes => 0);
-	my @queue = map { [$_, 1] } @$folders;
-	while (my $next = shift @queue) {
-		my ($folder, $depth) = @$next;
+	my @queue = @$folders;
+	while (defined(my $folder = shift @queue)) {
 		opendir my $list, "$repo/$folder" or next;
 		for my $name (readdir $list) {
 			next if $name eq '.' || $name eq '..' || $name =~ $CACHE;
 			my $path = "$folder/$name";
 			my @stat = lstat "$repo/$path" or next;
 			if (-l _) { $found{links}{$path} = readlink("$repo/$path") // '' }
-			elsif (-d _) {
-				if (!$limit{depth} || $depth < $limit{depth}) { push @queue, [$path, $depth + 1] }
-				else { $found{files}{$path} = 'folder' }
-			}
+			elsif (-d _) { push @queue, $path }
 			else {
 				$found{files}{$path} = "$stat[7] $stat[9]";
 				$found{bytes} += $stat[7];
-				return undef if $limit{most} && keys %{ $found{files} } > $limit{most};
 			}
 		}
 	}
@@ -57,7 +52,7 @@ sub walk {
 # Copies the folders. Returns undef, or why it was not possible.
 sub copy_dependencies {
 	my ($repo, $copy, $folders, $walk) = @_;
-	return 'there are more than ' . $MOST_FILES . ' files' if !$walk;
+	return 'there are more than ' . $MOST_FILES . ' files' if keys %{ $walk->{files} } > $MOST_FILES;
 	my $size = sprintf '%.1f GB', $walk->{bytes} / 1024**3;
 	return "they take $size" if $walk->{bytes} > $MOST_BYTES;
 	my $free = free_space($copy);

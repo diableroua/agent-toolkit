@@ -45,13 +45,13 @@ sub check {
 	if (@{ $found->{damaged} } || grep { $_ } values %$changed) {
 		print "THE REVIEW CHANGED THE PROJECT. These files name a temporary copy, or changed together with such files:\n",
 			list(@{ $found->{damaged} }, sort { $changed->{$b} <=> $changed->{$a} || $a cmp $b } keys %$changed);
-		print 'Repair the dependencies in the project: ', ChangeReview::Project::repair($repo), "\n" if %$changed;
+		print ChangeReview::Project::repair($repo) if %$changed;
 		print "Look at the source files named above and restore them.\n" if @{ $found->{damaged} };
 		return 'damage';
 	}
 	if (%$changed) {
 		print "THE INSTALLED DEPENDENCIES CHANGED during the review. Nothing in them names the review: ask the user whether they installed something meanwhile.\n",
-			list(sort keys %$changed), 'If not: ', ChangeReview::Project::repair($repo), "\n";
+			list(sort keys %$changed), "If they did not:\n", ChangeReview::Project::repair($repo);
 		return 'unknown';
 	}
 	print "The review left the project as it was.\n";

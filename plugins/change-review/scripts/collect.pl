@@ -307,8 +307,12 @@ sub give_dependencies {
 	# Nothing was installed since the review: its copy still fits.
 	my ($earlier) = $before ne '' ? slurp("$before/state") =~ /^copy\t(.+)/m : ();
 	my $same = $earlier && -d $earlier && ChangeReview::Project::compare($repo, "$before.project");
-	my $walk = ChangeReview::Copy::walk($repo, \@folders, most => $ChangeReview::Copy::MOST_FILES);
+	my $walk = ChangeReview::Copy::walk($repo, \@folders);
 	ChangeReview::Project::save("$review.project", ChangeReview::Project::look($repo, \@folders, $walk));
+	if (my @damaged = ChangeReview::Project::damaged_before($walk)) {
+		push @notes, 'BEFORE this review ' . @damaged . " link(s) in the project's dependencies already led into a temporary copy, such as $damaged[0].\n"
+			. ChangeReview::Project::repair($repo);
+	}
 	$change->{installed} = [];
 	return if !@folders || $change->{root} eq $repo;
 	if ($same && !%{ $same->{dependencies} }) {

@@ -133,8 +133,11 @@ subtest 'too much to copy' => sub {
 	commit_file($repo, '.gitignore', "node_modules/\n");
 	write_file("$repo/node_modules/left/index.js", "1\n");
 	write_file("$repo/node_modules/left/$_.js", "1\n") for 1 .. 5;
-	is(ChangeReview::Copy::walk($repo, ['node_modules'], most => 3), undef, 'counting stops at the limit');
-	like(ChangeReview::Copy::copy_dependencies($repo, "$out", ['node_modules'], undef), qr/more than/, 'and nothing is copied');
+	{
+		local $ChangeReview::Copy::MOST_FILES = 3;
+		like(ChangeReview::Copy::copy_dependencies($repo, "$out", ['node_modules'], ChangeReview::Copy::walk($repo, ['node_modules'])),
+			qr/more than 3 files/, 'nothing is copied');
+	}
 	ok(!-e "$out/node_modules", 'nor linked');
 	local $ChangeReview::Copy::MOST_BYTES = 5;
 	like(ChangeReview::Copy::copy_dependencies($repo, "$out", ['node_modules'], ChangeReview::Copy::walk($repo, ['node_modules'])),
@@ -160,15 +163,17 @@ subtest 'what changed in the project meanwhile' => sub {
 	like($said, qr/^0: .*left the project as it was.*edited 2 file\(s\).*  mine\.js\n  price\.js\n/s, 'the edits of the user are not damage');
 
 	write_file("$repo/node_modules/left/index.js", "a newer version\n");
-	like($record->('passed', $got->{material}), qr/^3: THE INSTALLED DEPENDENCIES CHANGED.*ask the user.*left\/index\.js.*pnpm install --force.*Not recorded/s,
+	like($record->('passed', $got->{material}), qr/^3: THE INSTALLED DEPENDENCIES CHANGED.*ask the user.*left\/index\.js.*Not recorded/s,
 		'an install during the review is a question, not a verdict');
 	like($record->('passed', $got->{material}, '--explained'), qr/Recorded as passed/, 'which the user can answer');
 
 	my ($name) = $got->{first} =~ m{([^/]+)\z};
 	write_file("$repo/node_modules/.bin/tool", "run C:\\Temp\\change-review\\$name\\tool\n");
 	$said = $record->('passed', $got->{material}, '--explained');
-	like($said, qr/^3: THE REVIEW CHANGED THE PROJECT.*\n  node_modules\/\.bin\/tool\n.*Repair.*pnpm install --force\nNot recorded/s,
+	like($said, qr/^3: THE REVIEW CHANGED THE PROJECT.*\n  node_modules\/\.bin\/tool\n.*Not recorded/s,
 		'a launcher that names a copy is damage, whatever is claimed');
+	like($said, qr/To repair, remove these dependency folders and install again.*even with --force.*Remove the links first and follow none.*\n +node_modules\n.*Run pnpm install\./s,
+		'and the repair begins with removing the folders');
 	like($record->('failed', $got->{material}), qr/^0: Recorded as failed/, 'the outcome can still be recorded as failed');
 
 	write_file("$repo/node_modules/.bin/tool", "run tool\n");
@@ -176,6 +181,38 @@ subtest 'what changed in the project meanwhile' => sub {
 	like($record->('check', $got->{material}), qr/^3: THE REVIEW CHANGED THE PROJECT.*  price\.js\n.*restore/s, 'the same in a source file');
 	unlink "$got->{material}.project";
 	like($record->('passed', $got->{material}), qr/^3: PROJECT NOT COMPARED/, 'without the state before there is no pass');
+};
+
+# Links deep in the folders lead elsewhere while every file stays the same.
+subtest 'a nested link of the project is turned' => sub {
+	my $repo = repo();
+	commit_file($repo, '.gitignore', "node_modules/\n");
+	my $deep = 'node_modules/.pnpm/node_modules/@shop/left';
+	my $package = 'node_modules/.pnpm/left@1.0.0/node_modules/left';
+	write_file("$repo/$package/index.js", "1\n");
+	write_file("$repo/node_modules/.pnpm/node_modules/\@shop/.keep", '');
+	link_to("$repo/$deep", "$repo/$package");
+	write_file("$repo/price.js", "2\n");
+	my $got = collect($repo, 'uncommitted');
+	my $check = sub { my ($said, $code) = run_script($repo, 'record.pl', '', 'check', $got->{material}); return "$code: $said" };
+	like($check->(), qr/^0: The review left/, 'nothing yet');
+	my $turn = sub { unlink "$repo/$deep" or rmdir "$repo/$deep"; link_to("$repo/$deep", $_[0]) };
+
+	$turn->("$got->{first}/$package");
+	is(read_file("$repo/$deep/index.js"), "1\n", 'the same content through the link');
+	like($check->(), qr/^3: THE REVIEW CHANGED THE PROJECT.*\n  \Q$deep\E\n/s, 'into a copy: damage');
+	like(collect($repo, 'uncommitted')->{out}, qr/Note: BEFORE this review 1 link.*\Q$deep\E.*remove these dependency folders/s, 'which the next review sees at its start');
+
+	write_file("$repo-other/index.js", "1\n");
+	$turn->("$repo-other");
+	like($check->(), qr/^3: THE INSTALLED DEPENDENCIES CHANGED.*\n  \Q$deep\E\n/s, 'elsewhere: a question');
+	$turn->("$repo/$package");
+	like($check->(), qr/^0: /, 'turned back: nothing');
+
+	ChangeReview::Copy::remove_folder("$repo/node_modules");
+	link_to("$repo/node_modules", "$got->{first}/node_modules");
+	like($check->(), qr/^3: THE REVIEW CHANGED THE PROJECT.*\n  node_modules\n/s, 'the folder itself');
+	unlink "$repo/node_modules" or rmdir "$repo/node_modules";
 };
 
 # The case that once went wrong: pnpm ran in the copy, decided to link anew and
@@ -187,7 +224,8 @@ subtest 'pnpm runs and relinks in the copy' => sub {
 	write_file("$repo/.gitignore", "node_modules/\n");
 	write_file("$repo/pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n  - 'tools/*'\nverifyDepsBeforeRun: install\n");
 	write_file("$repo/package.json", '{"name":"root","private":true,"devDependencies":{"teller":"file:./vendored/teller"}}');
-	write_file("$repo/vendored/teller/package.json", '{"name":"teller","version":"1.0.0","bin":{"teller":"cli.js"}}');
+	write_file("$repo/vendored/teller/package.json", '{"name":"teller","version":"1.0.0","bin":{"teller":"cli.js"},"dependencies":{"bell":"file:../bell"}}');
+	write_file("$repo/vendored/bell/package.json", '{"name":"bell","version":"1.0.0"}');
 	write_file("$repo/vendored/teller/cli.js", "#!/usr/bin/env node\nconsole.log('teller in ' + process.cwd());\n");
 	write_file("$repo/tools/check/package.json", '{"name":"@shop/check","version":"1.0.0","bin":{"check":"cli.js"}}');
 	write_file("$repo/tools/check/cli.js", "#!/usr/bin/env node\nconsole.log('check in ' + process.cwd());\n");
@@ -198,6 +236,8 @@ subtest 'pnpm runs and relinks in the copy' => sub {
 	my $said = `pnpm install --offline --ignore-scripts 2>&1`;
 	chdir $home;
 	ok(-e "$repo/packages/cart/node_modules/.bin/check" && -e "$repo/node_modules/.bin/teller", 'the workspace is installed') or return diag $said;
+	my $deep = 'node_modules/.pnpm/node_modules/bell';
+	ok(-l "$repo/$deep", 'with a link deep inside') or return;
 	commit_file($repo, 'packages/cart/index.js', "1\n");
 	write_file("$repo/packages/cart/index.js", "2\n");
 	my $before = everything($repo);
@@ -210,6 +250,8 @@ subtest 'pnpm runs and relinks in the copy' => sub {
 			my $tool = $folder eq '.' ? 'teller' : 'check';
 			# Without its state pnpm installs before it runs anything.
 			unlink glob "'$copy/node_modules/.pnpm-workspace-state*' '$copy/node_modules/.modules.yaml'";
+			# And it makes the nested link anew.
+			unlink "$copy/$deep" or rmdir "$copy/$deep";
 			chdir "$copy/$folder" or die $!;
 			my $direct = `node_modules/.bin/$tool 2>&1`;
 			like($direct, qr/$tool in .*change-review/, "$name copy, $folder: the tool itself runs");
@@ -217,6 +259,8 @@ subtest 'pnpm runs and relinks in the copy' => sub {
 			chdir $home;
 			like($said, qr/$tool in .*change-review/, "$name copy, $folder: pnpm exec runs") or diag $said;
 			ok(-e "$copy/node_modules/.modules.yaml", "$name copy, $folder: and it had installed anew") or diag $said;
+			ok(-l "$copy/$deep", "$name copy, $folder: the nested link too");
+			is(readlink "$repo/$deep", ($before->{"/$deep"} =~ /^link (.*)/s)[0], "$name copy, $folder: that of the project was not turned");
 			is_deeply(everything($repo), $before, "$name copy, $folder: the project is byte for byte as it was");
 		}
 	}
