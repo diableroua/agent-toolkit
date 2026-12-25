@@ -43,14 +43,29 @@ sub everything {
 	return \%is;
 }
 
-# Links of a copy that lead anywhere but into these folders.
+# Links of a copy that lead anywhere but into these folders. It goes through
+# each link and up from there, and asks the file system which folder it meets:
+# names do not count, as a folder can have several.
 sub leading_out {
 	my ($copy, @own) = @_;
+	my $id = sub { my @stat = stat $_[0]; return @stat ? "$stat[0]:$stat[1]" : 'nothing' };
+	my %own = map { $id->($_) => 1 } @own;
 	my $is = everything($copy);
-	return grep {
-		my $path = $_;
-		$is->{$path} =~ /^link (.*)/s && do { my $to = $1; !grep { defined ChangeReview::Copy::inside($_, substr($path, 1), $to) } @own };
-	} sort keys %$is;
+	my $home = Cwd::getcwd();
+	my @out;
+	for my $path (sort grep { $is->{$_} =~ /^link / } keys %$is) {
+		my $end = "$copy$path";
+		if (-f $end) { ($end = Cwd::abs_path($end)) =~ s{/[^/]+\z}{} }
+		if (!chdir $end) { push @out, "$path leads nowhere"; next }
+		my ($here, $before) = ($id->('.'), '');
+		while (!$own{$here} && $here ne $before) {
+			chdir '..';
+			($before, $here) = ($here, $id->('.'));
+		}
+		push @out, "$path leads out" if !$own{$here};
+		chdir $home;
+	}
+	return @out;
 }
 
 sub link_to { ChangeReview::Copy::make_links(ChangeReview::Git::native("$out") . '/setup', ["$_[0]", "$_[1]"]) }
@@ -63,11 +78,12 @@ subtest 'a workspace whose links are in every folder' => sub {
 	commit_file($repo, 'web/app.js', "1\n");
 	my $store = "$repo/node_modules/.pnpm/left\@1.0.0/node_modules/left";
 	write_file("$store/index.js", "module.exports = 'left';\n");
-	(my $back = $repo) =~ s{/}{\\}g;
+	# As the system writes it: with backslashes on Windows only.
+	(my $back = $repo) =~ s{/}{\\}g if $windows;
 	(my $twice = $back) =~ s{\\}{\\\\}g;
-	write_file("$repo/node_modules/.modules.yaml", qq({"virtualStoreDir": "$twice\\\\node_modules\\\\.pnpm", "near": "$twice-two"}));
+	write_file("$repo/node_modules/.modules.yaml", qq({"virtualStoreDir": "$twice/node_modules/.pnpm", "near": "$twice-two"}));
 	write_file("$repo/node_modules/.bin/left", "exec $repo/node_modules/left/cli.js\n");
-	write_file("$repo/node_modules/.bin/left.cmd", "SET P=$back\\node_modules\\left\n");
+	write_file("$repo/node_modules/.bin/left.cmd", "SET P=$back/node_modules/left\n");
 	write_file("$repo/node_modules/.vite/deps.json", "cache\n");
 	write_file("$repo-elsewhere/index.js", "secret\n");
 	write_file("$repo/packages/web/node_modules/.bin/tool", "tool\n");
@@ -93,8 +109,8 @@ subtest 'a workspace whose links are in every folder' => sub {
 		unlike(read_file("$copy/node_modules/.bin/$_"), qr/\Q$repo\E|\Q$back\E/, "$name copy: $_ does not name the project") for 'left', 'left.cmd';
 	}
 	my $state = read_file("$got->{first}/node_modules/.modules.yaml");
-	(my $new = $got->{first}) =~ s{/}{\\\\}g;
-	like($state, qr/"virtualStoreDir": "\Q$new\E\\\\node_modules/, 'the state file names the copy') if $windows;
+	(my $new = $got->{first}) =~ s{/}{\\\\}g if $windows;
+	like($state, qr/"virtualStoreDir": "\Q$new\E[\\\/]+node_modules/, 'the state file names the copy');
 	like($state, qr/\Q$twice\E-two/, 'and leaves a longer name alone');
 	write_file("$got->{first}/node_modules/$_", "overwritten\n") for '.bin/left', '.modules.yaml', 'left/index.js';
 	is_deeply(everything($repo), $before, 'writing into the copy never reaches the project');
@@ -107,6 +123,44 @@ subtest 'a workspace whose links are in every folder' => sub {
 	ok(!-e $got->{first}, 'an old copy is removed');
 	is(read_file("$repo-elsewhere/index.js"), "secret\n", 'but not what a link in it leads to');
 	is_deeply(everything($repo), $before, 'nor anything of the project');
+};
+
+# A folder can have a second name: a short one on Windows, a link, a drive.
+subtest 'installed under another name of the project' => sub {
+	my $repo = repo();
+	commit_file($repo, '.gitignore', "node_modules/\n");
+	write_file("$repo/packages/core/index.js", "core\n");
+	(my $parent = $repo) =~ s{/shop\z}{};
+	my $alias = ChangeReview::Git::native("$out") . '/alias';
+	link_to($alias, $parent);
+	my @names = ("$alias/shop");
+	if ($windows) {
+		chomp(my $short = `cygpath -m -s '$repo'`);
+		push @names, $short if lc $short ne lc $repo;
+	}
+	write_file("$repo/node_modules/.pnpm/left/index.js", "1\n");
+	my $number = 0;
+	for my $name (@names) {
+		$number++;
+		(my $written = $name) =~ s{/}{\\\\}g if $windows;
+		link_to("$repo/node_modules/left$number", "$name/node_modules/.pnpm/left");
+		link_to("$repo/node_modules/core$number", "$name/packages/core");
+		write_file("$repo/node_modules/.bin/tool$number", "exec $name/node_modules/left/cli.js --all\n");
+		write_file("$repo/node_modules/.state$number.json", qq({"virtualStoreDir": "$written"}));
+	}
+	write_file("$repo/price.js", "2\n");
+	my $before = everything($repo);
+	my $got = collect($repo, 'uncommitted');
+	is_deeply([leading_out($got->{$_}, $got->{first}, $got->{$_})], [], "$_ copy: no link leaves the copies") for 'first', 'second';
+	for my $n (1 .. $number) {
+		for my $copy (@$got{qw(first second)}) {
+			is(read_file("$copy/node_modules/left$n/index.js"), "1\n", "$names[$n - 1]: a package can be loaded");
+			ok(-e "$copy/node_modules/core$n/index.js", 'also one of the project');
+			like(read_file("$copy/node_modules/.bin/tool$n"), qr{^exec \Q$copy\E/node_modules/left/cli\.js --all$}, 'a launcher names the copy');
+		}
+		like(read_file("$got->{first}/node_modules/.state$n.json"), qr/copy-\w{8}"\}/, 'and so does a state file');
+	}
+	is_deeply(everything($repo), $before, 'the project is as it was');
 };
 
 subtest 'the check of the fixes' => sub {
