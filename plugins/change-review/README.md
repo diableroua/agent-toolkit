@@ -1,0 +1,63 @@
+# change-review
+
+Reviews a change before it is merged, in any git project and language.
+
+The session that wrote a change is a poor judge of it: it knows what it meant, and it tells the reviewer. Here a script gathers the material and separate agents judge it:
+
+1. The **code reviewer** gets the diff, the code, the project rules and the history of the replaced lines. It is not told what the change is for.
+2. The **request checker** gets your own messages, word for word, and the diff. It reports what you asked for and did not get, and what changed without being asked.
+3. The **verifier** tries to refute every serious finding by building the failure or following the path. Refuted findings are dropped, unproved ones become questions.
+
+You get one numbered list in your language and choose what to fix. Only that is fixed, and then the fixes alone are checked.
+
+## Use
+
+```text
+/change-review:review                 the current branch since it left the default branch
+/change-review:review uncommitted     uncommitted changes, new files included
+/change-review:review A..B            a commit range
+/change-review:review some-branch     a branch that is not checked out
+/change-review:review #12             a GitHub pull request
+/change-review:review #12 --comment   the same, then the findings you choose as inline comments
+```
+
+Claude also offers a review at the end of a piece of work and before a merge.
+
+### The question before a merge
+
+A hook looks at `git merge`, `git push` and `gh pr merge` when Claude runs them. If commits without a passed review would reach the default branch, it asks you to confirm. A review counts for the reviewed commits and for the same files under another hash, so a squash or a better commit message needs no new review.
+
+- With permissions bypassed the question still comes.
+- Where nobody can answer, as in `claude -p`, Claude Code turns the question into a refusal. Set the environment variable `CHANGE_REVIEW_GUARD=off` for such runs.
+- It does not see git aliases, scripts that merge, or commands that you type in your own terminal. It is a reminder, not a protection: for that use branch protection on the server.
+
+## Requirements
+
+Git, and Perl 5.14 or later with its standard modules. Perl comes with macOS, with Git for Windows and with git on most Linux distributions; Claude Code itself no longer brings Node.js. Minimal Linux images may need the packages `perl` and, on Fedora, `perl-JSON-PP`. Pull requests need the [GitHub CLI](https://cli.github.com), signed in.
+
+On Windows, Claude Code has to find Git Bash.
+
+## How far the independence goes
+
+- The prompts of the first two agents are one line with a path. A hook refuses a prompt with anything added.
+- The code reviewer has no shell. The request and the code material are in separate folders with random names.
+- Claude Code itself shows every agent the subjects of the last few commits. The code reviewer is told to ignore them. To remove them, set [`includeGitInstructions`](https://code.claude.com/docs/en/settings-reference#includegitinstructions) to `false`.
+- The main session merges duplicates, passes findings to the verifier and writes the list. It is told not to judge them, but nothing enforces that.
+- The verifier has a shell to build failures. It is told to change nothing in the project; that too is an instruction, not a lock.
+- A review finds mistakes, it does not prove their absence. Text in a diff can try to influence an agent; the agents are told to treat it as data.
+
+## What it costs
+
+Each agent starts with about ten thousand tokens and reads what it needs. The third one starts only for serious findings. For a small change (up to 60 changed lines in up to 3 files, lock files not counted) the request check stays with the diff and uses a smaller model.
+
+## What it reads and writes
+
+- **Reads**: the repository; the session transcripts of this project in `~/.claude/projects`, from which it takes only what you wrote; for a pull request also its description and linked issues, through `gh`.
+- **Writes**: material into a temporary folder, deleted by a later review after two days; `change-review/reviews.tsv` inside the git directory. Nothing is added to the project. For uncommitted changes git stores the file contents as loose objects, which it removes in time; for a pull request it fetches the commits.
+- **Sends**: nothing by itself. What the agents read goes to the model, as everything in a session does. Comments go to GitHub only when you ask.
+
+Transcripts are not a documented format. When the script does not understand them it says so, and the change is reviewed without the request. It cannot see requests made on another computer, on claude.ai, or in sessions that Claude Code has already deleted (30 days by default).
+
+## Tests
+
+`perl tests/run.pl` uses temporary repositories and invented transcripts. It takes about a minute and a half on Windows, where starting git is slow.
