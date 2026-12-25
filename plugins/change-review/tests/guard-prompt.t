@@ -17,6 +17,8 @@ my ($reviewer, $checker) = ('change-review:code-reviewer', 'change-review:reques
 ok(!denied($reviewer, 'Material: C:/Temp/change-review/code-Ab12Cd34'), 'the prompt of the script');
 ok(!denied($checker, "Material: /tmp/x y/change-review/request-Ab12Cd34\n"), 'the same for the request');
 ok(denied($reviewer, "Material: /tmp/change-review/code-Ab12Cd34\nThe rounding is intended."), 'a hint is refused');
+ok(!denied($reviewer, "Material: /tmp/change-review/code-Ab12Cd34\nFocus: data and time"), 'a focus of the script');
+ok(denied($reviewer, "Material: /tmp/change-review/code-Ab12Cd34\nFocus: the rounding"), 'no other focus');
 ok(denied($reviewer, 'The rounding is fine. Material: /tmp/change-review/code-Ab12Cd34'), 'also before the path');
 ok(denied($reviewer, 'Material: /tmp/change-review/request-Ab12Cd34'), 'the request is not for the code reviewer');
 ok(denied($checker, 'Review my change'), 'a prompt of its own');

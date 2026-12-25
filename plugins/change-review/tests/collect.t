@@ -5,6 +5,7 @@ use lib "$FindBin::Bin/lib";
 use File::Temp ();
 use Test::More;
 use Sandbox;
+use ChangeReview::Copy ();
 
 my $out = File::Temp->newdir;
 
@@ -37,7 +38,10 @@ subtest 'the current branch' => sub {
 	like($change, qr{\| shop/cart\.js \| changed \| 1 \| 1 \| 1 \|}, 'file with its size and its place in the diff');
 	like($change, qr/package-lock\.json \| new \| 500 \| 0 \| generated, left out/, 'generated file is named');
 	like($change, qr{Project rules\n\n- CLAUDE\.md\n- shop/README\.md\n}, 'rules at the root and beside the file');
-	like($change, qr{Code: \Q$dir\E\n}, 'the working directory when it is clean');
+	my ($root) = $change =~ /^Code: (.*)/m;
+	like($root, qr{/change-review/copy-\w{8}\z}, 'a copy of the code outside the project');
+	like(read_file("$root/shop/cart.js"), qr/length \+ 1/, 'with the reviewed files');
+	ok(!-e "$root/.git", 'and without the history');
 	my $diff = read_file("$got->{code}/diff.patch");
 	like($diff, qr/\+\treturn items\.length \+ 1;/, 'the diff');
 	unlike($diff, qr/package-lock/, 'without generated files');
@@ -67,6 +71,47 @@ subtest 'uncommitted changes' => sub {
 
 	git($dir, 'reset', '-q', '--hard');
 	git($dir, 'clean', '-fdq');
+};
+
+subtest 'installed dependencies' => sub {
+	my $repo = repo();
+	write_file("$repo/.gitignore", "node_modules/\n");
+	write_file("$repo/packages/core/index.js", "module.exports = 'core';\n");
+	commit_file($repo, 'web/app.js', "1\n");
+	write_file("$repo/node_modules/left/index.js", "module.exports = 'left';\n");
+	write_file("$repo/node_modules/\@scope/right/index.js", "module.exports = 'right';\n");
+	# A workspace link of the project's own package.
+	ChangeReview::Copy::make_links(ChangeReview::Git::native("$out") . "/setup", ["$repo/node_modules/core", "$repo/packages/core"]);
+	ok(-e "$repo/node_modules/core/index.js", 'the workspace link of the test works') or return;
+	write_file("$repo/web/app.js", "2\n");
+
+	my $got = collect($repo, 'uncommitted');
+	is($got->{exit}, 0) or return diag $got->{out};
+	my $change = read_file("$got->{code}/change.md");
+	like($change, qr/linked from the project: node_modules\n/, 'are named');
+	my ($root) = $change =~ /^Code: (.*)/m;
+	like(read_file("$root/node_modules/left/index.js"), qr/left/, 'can be loaded');
+	like(read_file("$root/node_modules/\@scope/right/index.js"), qr/right/, 'also scoped ones');
+	write_file("$root/packages/core/index.js", "changed\n");
+	is(read_file("$root/node_modules/core/index.js"), "changed\n", 'a package of the project leads to the copy');
+	is(read_file("$repo/packages/core/index.js"), "module.exports = 'core';\n", 'and not to the project');
+
+	utime time - 5 * 86400, time - 5 * 86400, $root;
+	collect($repo, 'uncommitted');
+	ok(!-e $root, 'an old copy is removed');
+	ok(!-e "$root.links", 'with its list of links');
+	ok(-s "$repo/node_modules/$_/index.js", "the project keeps $_") for 'left', '@scope/right', 'core';
+};
+
+subtest 'a large change' => sub {
+	my $repo = repo();
+	write_file("$repo/long.js", "1;\n" x 401);
+	my $out = collect($repo, 'uncommitted')->{out};
+	like($out, qr/Size: large/, 'is named');
+	my @prompts = $out =~ /code-reviewer, exactly:\nMaterial: (\S+)\nFocus: (.+)\n/g;
+	is(scalar @prompts, 4, 'gets two code reviewers');
+	is($prompts[0], $prompts[2], 'with the same material');
+	isnt($prompts[1], $prompts[3], 'and different focus');
 };
 
 subtest 'other targets' => sub {

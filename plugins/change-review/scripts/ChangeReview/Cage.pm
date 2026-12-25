@@ -1,0 +1,68 @@
+package ChangeReview::Cage;
+
+# Decides which shell commands the agents of this plugin may run. They work in
+# a copy of the code. This stops mistakes, not a program bent on getting out.
+
+use strict;
+use warnings;
+use ChangeReview::Git qw(slashes);
+use ChangeReview::Shell qw(run_through program nested);
+
+my %FORBIDDEN = map { $_ => 1 } qw(
+	git gh hub svn hg claude
+	curl wget ssh scp sftp rsync ftp telnet nc invoke-webrequest invoke-restmethod
+	docker podman kubectl helm terraform ansible aws gcloud az systemctl service launchctl
+	rm rmdir del rd remove-item mklink ln shutdown kill pkill killall taskkill
+);
+my %INSTALLER = map { $_ => 1 } qw(npm pnpm yarn bun deno pip pip3 pipx uv poetry conda cargo gem bundle composer go brew apt apt-get dnf choco winget);
+
+# Returns the hook's JSON: a refusal, or nothing.
+sub answer {
+	my ($input) = @_;
+	return '' if !eval { require JSON::PP; 1 };
+	my $call = eval { JSON::PP->new->utf8->decode($input) } or return '';
+	my $why = refusal($call->{tool_input}{command} // '', $call->{cwd} // '');
+	return '' if !defined $why;
+	return JSON::PP->new->utf8->canonical->encode({
+		hookSpecificOutput => {
+			hookEventName => 'PreToolUse', permissionDecision => 'deny', permissionDecisionReason => $why,
+		},
+	});
+}
+
+# npm --prefix web ci: the word may follow the value of an option.
+sub installs {
+	my @words = grep { !/^-/ } @_;
+	return if !@words || $words[0] =~ /^(?:run|exec|test)\z/;
+	return grep { defined && /^(?:i|ci|install|add|remove|uninstall|update|upgrade|sync|get|link|publish|dlx|x|create|init)\z/ } @words[0, 1];
+}
+
+sub refusal {
+	my ($command, $project) = @_;
+	return 'Begin every command with cd "FOLDER" && where FOLDER is the one after "Code:" in change.md.'
+		if $command !~ m{^\s*cd\s+(["']?)[^"'&;|\n]*[/\\]change-review[/\\](?:copy|code)-\w{8}[^"'&;|\n]*\1\s*(?:&&|;|\n)};
+	(my $plain = lc slashes($command)) =~ s{//+}{/}g;
+	my $home = lc slashes($project);
+	(my $unix = $home) =~ s{^([a-z]):}{/$1};
+	for my $path (grep { length > 3 && !m{/change-review/} } $home, $unix) {
+		return 'Stay in the copy of the code: the project itself is not for you to run or change.'
+			if $plain =~ m{(?<![\w.])\Q$path\E(?![\w.-])} && $plain !~ m{\Q$path\E/\S*change-review/};
+	}
+	return 'Session transcripts, settings and the request are not part of your material.'
+		if $plain =~ m{\.claude(?:/|\b)} && $plain !~ m{^\s*cd\s+\S*\.claude} || $plain =~ m{/request-\w{8}\b};
+
+	my $why;
+	my $check;
+	$check = sub {
+		my ($program, @args) = program(@{ $_[0] }) or return;
+		if (my ($text, $powershell) = nested($program, @args)) { run_through($text, $powershell, {}, $check) }
+		$why //= "$program is not for this review: no git, no network, no services, and nothing is deleted."
+			if $FORBIDDEN{$program};
+		$why //= 'Install and publish nothing. If a dependency is missing, check by reading and say so (npx only with --no).'
+			if $INSTALLER{$program} && installs(@args) || $program eq 'npx' && !grep { /^--no(?:-install)?\z/ } @args;
+	};
+	run_through($command, 0, {}, $check);
+	return $why;
+}
+
+1;

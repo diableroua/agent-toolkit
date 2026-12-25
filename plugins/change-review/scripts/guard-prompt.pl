@@ -16,7 +16,7 @@ exit 0 if ref $args ne 'HASH';
 my ($agent) = ($args->{subagent_type} // '') =~ /^change-review:(code-reviewer|request-checker)\z/ or exit 0;
 my $folder = $agent eq 'code-reviewer' ? 'code' : 'request';
 my $prompt = $args->{prompt} // '';
-exit 0 if $prompt =~ m{^\s*Material: \S[^\r\n]*[/\\]$folder-\w{8}[/\\]?\s*\z};
+exit 0 if $prompt =~ m{^\s*Material: \S[^\r\n]*[/\\]$folder-\w{8}[/\\]?\s*(?:\nFocus: (?:data and time|user and edges)\s*)?\z};
 
 print JSON::PP->new->utf8->canonical->encode({
 	hookSpecificOutput => {

@@ -17,6 +17,7 @@ use lib $FindBin::Bin;
 use File::Path ();
 use File::Spec ();
 use File::Temp ();
+use ChangeReview::Copy ();
 use ChangeReview::Git qw(git git_ok lines default_branch native slashes worktree_tree);
 use ChangeReview::Transcripts ();
 
@@ -25,7 +26,8 @@ binmode STDOUT;
 
 # Up to here a diff fits on one screen or two and its mistakes are local.
 my ($SMALL_LINES, $SMALL_FILES) = (60, 3);
-my $SNAPSHOT_FILES = 20_000;
+my ($LARGE_LINES, $LARGE_FILES) = (400, 25);
+my $COPY_FILES = 20_000;
 my $GENERATED = qr{(?:^|/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?
 	|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock|go\.sum|flake\.lock)\z
 	|\.min\.(?:js|css)\z|\.(?:js|css)\.map\z}x;
@@ -225,8 +227,10 @@ sub size_of {
 	my @own = grep { !$_->{generated} } @$files;
 	my $lines = 0;
 	$lines += $_->{added} + $_->{deleted} for @own;
-	my $small = $lines <= $SMALL_LINES && @own <= $SMALL_FILES;
-	return { lines => $lines, files => scalar @$files, small => $small };
+	my $name = $lines <= $SMALL_LINES && @own <= $SMALL_FILES ? 'small'
+		: $lines > $LARGE_LINES || @own > $LARGE_FILES ? 'large'
+		: 'full';
+	return { lines => $lines, files => scalar @$files, name => $name };
 }
 
 sub make_room {
@@ -235,7 +239,7 @@ sub make_room {
 	fail("cannot create $parent") if !-d $parent || !-w _;
 	# Old material holds code and messages: do not let it pile up.
 	for my $old (glob_dirs($parent)) {
-		File::Path::remove_tree($old, { safe => 1, error => \my $ignored }) if -M $old > 2;
+		ChangeReview::Copy::remove($old) if -M $old > 2;
 	}
 	return $parent;
 }
@@ -243,7 +247,7 @@ sub make_room {
 sub glob_dirs {
 	my ($parent) = @_;
 	opendir my $dir, $parent or return ();
-	return grep { -d } map { "$parent/$_" } grep { /^(?:code|request)-/ } readdir $dir;
+	return grep { -d } map { "$parent/$_" } grep { /^(?:code|request|copy)-\w+\z/ } readdir $dir;
 }
 
 # Separate folders with random names: an agent that gets one cannot guess the other.
@@ -262,24 +266,23 @@ sub spew {
 	close $out or fail("cannot write $file: $!");
 }
 
-# The working directory when it holds exactly the reviewed files, otherwise a
-# copy of them, so that the agents never read another version of the code.
+# A copy of the reviewed files without the git history. The agents run code in
+# it, so neither the project nor its history is within their reach by accident.
 sub code_root {
 	my ($change) = @_;
-	return $repo if $change->{uncommitted};
-	return $repo if $change->{head} eq $head_now && !dirty();
 	my $count = () = lines(git($repo, 'ls-tree', '-r', '--name-only', $change->{tree}));
-	if ($count > $SNAPSHOT_FILES) {
-		push @notes, 'The repository is too big to copy, so the agents read the files of the working directory, which differ from the reviewed ones.';
+	if ($count > $COPY_FILES) {
+		push @notes, 'The repository is too big to copy: the agents only read the files of the working directory, which may differ from the reviewed ones, and run nothing.';
 		return $repo;
 	}
-	my $copy = folder('code');
+	my $copy = folder('copy');
 	local $ENV{GIT_INDEX_FILE} = "$copy.index";
 	local $ENV{GIT_LFS_SKIP_SMUDGE} = 1;
 	my $done = git_ok($repo, 'read-tree', $change->{tree})
 		&& git_ok($repo, 'checkout-index', '--all', "--prefix=$copy/");
 	unlink "$copy.index";
 	fail('git could not write out the reviewed files') if !$done;
+	$change->{linked} = [ChangeReview::Copy::link_dependencies($repo, $copy)];
 	return $copy;
 }
 
@@ -373,8 +376,11 @@ sub write_change {
 	my %changed = map { $_->{path} => 1 } @$files;
 	my $text = "# The change\n\n"
 		. "Code: $change->{root}\n"
-		. 'Size: ' . ($size->{small} ? 'small' : 'full') . " ($size->{lines} changed lines in $size->{files} files)\n"
-		. "Diff: diff.patch beside this file\n\n"
+		. 'Size: ' . $size->{name} . " ($size->{lines} changed lines in $size->{files} files)\n"
+		. "Diff: diff.patch beside this file\n"
+		. ($change->{root} eq $repo ? "This is the project itself: read it, run nothing.\n"
+			: 'Installed dependencies, linked from the project: ' . (join(', ', @{ $change->{linked} }) || 'none') . "\n")
+		. "\n"
 		. "## Changed files\n\nPaths are relative to the code. \"Line\" is where the file starts in diff.patch.\n\n"
 		. "| File | State | + | - | Line |\n| :- | :- | -: | -: | -: |\n";
 	for my $item (@$files) {
@@ -445,12 +451,14 @@ sub print_summary {
 	splice @list, 20, @list - 20, '  ...' if @list > 20;
 	print "Target: $change->{name}\nBase: $change->{base}\nHead: $change->{head}\n";
 	print "Commits: $count\n", map { "$_\n" } @list if !$change->{uncommitted};
-	print 'Size: ', ($size->{small} ? 'small' : 'full'), " ($size->{lines} changed lines in $size->{files} files)\n";
+	print 'Size: ', $size->{name}, " ($size->{lines} changed lines in $size->{files} files)\n";
 	my $messages = @{ $found->{messages} };
 	print $messages ? "Request: $messages message(s) of the user\n"
 		: "Request: NONE FOUND in $found->{files} transcript(s)\n";
 	print "Pull request: $change->{pr}{url}\n" if $change->{pr};
 	print_notes();
-	print "\nPrompt for change-review:code-reviewer, exactly:\nMaterial: $review\n";
+	# One reader loses the thread in a large change: two divide the attention.
+	print "\nPrompt for change-review:code-reviewer, exactly:\nMaterial: $review\n$_"
+		for $size->{name} eq 'large' ? ("Focus: data and time\n", "Focus: user and edges\n") : '';
 	print "\nPrompt for change-review:request-checker, exactly:\nMaterial: $request\n";
 }

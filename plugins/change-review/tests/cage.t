@@ -1,0 +1,37 @@
+use strict;
+use warnings;
+use FindBin ();
+use lib "$FindBin::Bin/lib";
+use JSON::PP ();
+use Test::More;
+use Sandbox;
+
+# What the hook answers to a command of one of the plugin's agents.
+sub decision {
+	my ($command, %more) = @_;
+	my $call = {
+		tool_name => 'Bash', tool_input => { command => $command }, cwd => 'C:/work/shop',
+		agent_type => 'change-review:code-reviewer', %more,
+	};
+	my ($out) = run_script('.', 'guard-merge.pl', JSON::PP->new->utf8->encode($call));
+	return $out eq '' ? 'runs' : JSON::PP->new->utf8->decode($out)->{hookSpecificOutput}{permissionDecision};
+}
+
+my $cd = 'cd "C:/Temp/change-review/copy-abcd1234" &&';
+
+is(decision("$cd $_"), 'runs', $_) for
+	'node --test', 'timeout 60 pnpm test', 'npx --no vitest run', 'npm run add', 'python -m pytest -k install',
+	"node -e \"import('./src/price.js').then(console.log)\"", 'grep -rn "git push" docs',
+	"cat > try.mjs <<'EOF'\ngit push\nEOF\nnode try.mjs";
+
+is(decision("$cd $_"), 'deny', $_) for
+	'git log', 'timeout 5 git show HEAD', 'bash -c "git log"', 'curl http://example.com', 'npm ci', 'pnpm --filter web add x',
+	'npx vitest', 'pip install x', 'rm -rf node_modules', 'docker compose up', 'cat C:/work/shop/.env', 'ls /c/work/shop',
+	'cat "C:\work\shop\.env"', 'cat ~/.claude/settings.json', 'cat ../request-abcd1234/request.md';
+
+is(decision($_), 'deny', $_) for 'node --test', 'cd C:/work/shop && node --test', 'cd C:/Temp/change-review/copy-abcd1234; git log';
+is(decision('cd C:/Temp/change-review/copy-abcd1234 && ls ../shop'), 'runs', 'a folder that only shares a name');
+is(decision("$cd git log", agent_type => 'change-review:verifier'), 'deny', 'the verifier too');
+is(decision('git log', agent_type => 'other'), 'runs', 'other agents are left alone');
+
+done_testing();

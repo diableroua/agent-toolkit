@@ -1,6 +1,7 @@
 #!/usr/bin/env perl
 
-# PreToolUse hook for Bash and PowerShell. Asks for confirmation when a command
+# PreToolUse hook for Bash and PowerShell. First, it keeps the agents of this
+# plugin inside their copy of the code (see ChangeReview::Cage). Second, it asks for confirmation when a command
 # brings commits without a passed review into the default branch: git merge,
 # git push, gh pr merge. Says nothing in every other case, its own errors
 # included: a guard that breaks ordinary work gets switched off.
@@ -14,6 +15,11 @@ use lib $FindBin::Bin;
 local $/ = undef;
 my $input = <STDIN> // '';
 $/ = "\n";
+if ($input =~ /"agent_type"\s*:\s*"change-review:/) {
+	require ChangeReview::Cage;
+	print ChangeReview::Cage::answer($input);
+	exit 0;
+}
 exit 0 if ($ENV{CHANGE_REVIEW_GUARD} // '') eq 'off';
 # No \b here: in JSON a line break before the word reads "\ngit".
 exit 0 if $input !~ /(?:git|gh)(?:\.exe)?\b/i || $input !~ /(?:merge|push)\b/;
@@ -62,30 +68,14 @@ sub resolve_dir {
 
 sub command {
 	my ($words, $scope) = @_;
-	my @words = @$words;
-	while (@words) {
-		my $first = $words[0];
-		if ($first =~ /^(?:if|then|else|elif|do|while|until|!|\{|\}|time|command|exec|nohup|sudo|env|builtin|-\w+)\z/
-			|| $first =~ /^[A-Za-z_]\w*\+?=/) { shift @words }
-		elsif ($first eq 'timeout') { splice @words, 0, 2 }
-		else { last }
-	}
-	return if !@words;
-	(my $program = lc shift @words) =~ s{.*[/\\]}{};
-	$program =~ s/\.exe\z//;
-
+	my ($program, @words) = ChangeReview::Shell::program(@$words) or return;
 	if ($program =~ /^(?:cd|chdir|pushd|set-location|push-location|sl)\z/) {
 		my ($to) = grep { !/^-/ } @words;
 		$scope->{dir} = resolve_dir($scope->{dir}, $to) if defined $to;
 	}
-	elsif ($program =~ /^(?:bash|sh|zsh|dash|pwsh|powershell)\z/) {
-		for my $i (0 .. $#words - 1) {
-			next if $words[$i] !~ /^-(?:[a-z]*c|command)\z/i;
-			ChangeReview::Shell::run_through($words[ $i + 1 ], scalar($program =~ /^p/), {%$scope}, \&command);
-			last;
-		}
+	elsif (my ($text, $powershell) = ChangeReview::Shell::nested($program, @words)) {
+		ChangeReview::Shell::run_through($text, $powershell, $program eq 'eval' ? $scope : {%$scope}, \&command);
 	}
-	elsif ($program eq 'eval') { ChangeReview::Shell::run_through("@words", 0, $scope, \&command) }
 	elsif ($program eq 'git') { git_command($scope, @words) }
 	elsif ($program eq 'gh') { gh_command($scope, @words) }
 }

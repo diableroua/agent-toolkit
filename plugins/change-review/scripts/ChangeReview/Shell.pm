@@ -8,7 +8,7 @@ use strict;
 use warnings;
 use Exporter 'import';
 
-our @EXPORT_OK = qw(run_through);
+our @EXPORT_OK = qw(run_through program nested);
 
 # Marks a part of a word that only the shell knows, such as a variable.
 our $UNKNOWN = "\0";
@@ -19,6 +19,35 @@ sub run_through {
 	my ($text, $powershell, $scope, $handler) = @_;
 	my $state = { text => $text, at => 0, ps => $powershell, handler => $handler };
 	read_list($state, $scope, '') while $state->{at} < length $text;
+}
+
+# The program a command really starts and its arguments, without what only
+# stands before it: "FOO=1 sudo /usr/bin/git.exe push" is git, push.
+sub program {
+	my @words = @_;
+	while (@words) {
+		my $first = $words[0];
+		if ($first =~ /^(?:if|then|else|elif|do|while|until|!|\{|\}|time|command|exec|nohup|sudo|env|builtin|-\w+)\z/
+			|| $first =~ /^[A-Za-z_]\w*\+?=/) { shift @words }
+		elsif ($first eq 'timeout') { splice @words, 0, 2 }
+		else { last }
+	}
+	return if !@words;
+	(my $program = lc shift @words) =~ s{.*[/\\]}{};
+	$program =~ s/\.exe\z//;
+	return ($program, @words);
+}
+
+# The command line inside "bash -c ..." or "eval ...", and whether it is for
+# PowerShell; nothing for other programs.
+sub nested {
+	my ($program, @words) = @_;
+	return ("@words", 0) if $program eq 'eval';
+	return if $program !~ /^(?:bash|sh|zsh|dash|pwsh|powershell)\z/;
+	for my $i (0 .. $#words - 1) {
+		return ($words[ $i + 1 ], $program =~ /^p/ ? 1 : 0) if $words[$i] =~ /^-(?:[a-z]*c|command)\z/i;
+	}
+	return;
 }
 
 sub read_list {
