@@ -33,6 +33,17 @@ sub answer {
 	});
 }
 
+# These check the installed packages before they run a tool, and install when
+# they think that something is missing or was moved.
+sub relinks {
+	my ($program, @args) = @_;
+	return 0 if @args == 1 && $args[0] =~ /^(?:-v|-V|--version)\z/;
+	return 1 if $program =~ /^(?:pnpm|pnpx|yarn|yarnpkg|bunx|corepack|poetry|pipenv|pdm|hatch|rye|uvx)\z/;
+	return !grep { $_ eq '--no-sync' } @args if $program eq 'uv' && grep { $_ eq 'run' } @args;
+	return !grep { /^--no(?:-install)?\z/ } @args if $program eq 'npm' && ($args[0] // '') =~ /^(?:exec|x)\z/;
+	return 0;
+}
+
 # npm --prefix web ci: the word may follow the value of an option.
 sub installs {
 	my @words = grep { !/^-/ } @_;
@@ -54,7 +65,7 @@ sub refusal {
 	return 'Session transcripts, settings and the request are not part of your material.'
 		if $plain =~ m{\.claude(?:/|\b)} && $plain !~ m{^\s*cd\s+\S*\.claude} || $plain =~ m{/request-\w{8}\b};
 
-	return 'Linked dependencies belong to the project: never write into them or work inside them.'
+	return 'Installed dependencies are not yours to change: other agents use them. Do not write into them or work inside them.'
 		if $plain =~ m{>\s*["']?[^\s"';&|]*$LINKED} || $plain =~ m{(?:^|[\n;&|])\s*cd\s+["']?[^"';&|\n]*$LINKED};
 
 	my $why;
@@ -62,11 +73,14 @@ sub refusal {
 	$check = sub {
 		my ($program, @args) = program(@{ $_[0] }) or return;
 		if (my ($text, $powershell) = nested($program, @args)) { run_through($text, $powershell, {}, $check) }
-		$why //= 'Linked dependencies belong to the project: never write into them.'
+		$why //= 'Installed dependencies are not yours to change: other agents use them.'
 			if ($WRITER{$program} || $program =~ /^(?:sed|perl|ruby)\z/ && grep { /^-\w*i/ || /^--in-place/ } @args)
 			&& grep { slashes($_) =~ $LINKED } @args;
 		$why //= "$program is not for this review: no git, no network, no services, and nothing is deleted."
 			if $FORBIDDEN{$program};
+		$why //= "$program may install before it runs anything. Call the tool itself, in the folder of the package:"
+			. ' node_modules/.bin/NAME, or the Python of the virtual environment with -m NAME. npm run and npm test work too.'
+			if relinks($program, @args);
 		$why //= 'Install and publish nothing. If a dependency is missing, check by reading and say so (npx only with --no).'
 			if $INSTALLER{$program} && installs(@args) || $program eq 'npx' && !grep { /^--no(?:-install)?\z/ } @args;
 	};

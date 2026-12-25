@@ -13,7 +13,7 @@ You probably wrote this change, so you are not its judge. Scripts and separate a
 
 ## 1. Gather
 
-In the repository, with the Bash tool:
+In the repository, with the Bash tool and a timeout of ten minutes, because it copies the installed dependencies:
 
 `perl "${CLAUDE_PLUGIN_ROOT}/scripts/collect.pl" --session ${CLAUDE_SESSION_ID} TARGET`
 
@@ -31,6 +31,8 @@ Drop what is refuted. Show what is unproved as a question.
 
 ## 4. Show
 
+First `perl "${CLAUDE_PLUGIN_ROOT}/scripts/record.pl" check MATERIAL`, with the code reviewer's folder. If it reports a change of the project or of its dependencies, begin your answer with that: what happened, the files, the repair. Offer the repair, do not run it unasked. Files that someone edited meanwhile are not damage: mention them in one line.
+
 In the user's language, one numbered list, the worst first: severity, file:line, what breaks and when, the fix. Include what is missing from the request and what nobody asked for. After the list:
 
 - what the code reviewer checked, in two or three lines, from "Checks": what was run, what was only read, what could not be checked. If nothing was run, say so plainly;
@@ -40,7 +42,7 @@ In the user's language, one numbered list, the worst first: severity, file:line,
 
 If no request was found, say that the change was not compared with one. If you disagree with a finding, keep it and add your reason marked as the author's view.
 
-Record the result: `perl "${CLAUDE_PLUGIN_ROOT}/scripts/record.pl" passed MATERIAL`, with the code reviewer's folder. Use `failed` instead of `passed` while a `blocker` or `major` is open. What nobody asked for fails a review only as a `major`, which means harm.
+Record the result: `perl "${CLAUDE_PLUGIN_ROOT}/scripts/record.pl" passed MATERIAL`, with the code reviewer's folder. Use `failed` instead of `passed` while a `blocker` or `major` is open. If the script refuses because the project changed, tell the user; add `--explained` only when the user says that the change of the dependencies is theirs or that it is repaired. What nobody asked for fails a review only as a `major`, which means harm.
 
 Then ask which numbers to fix, and change nothing before the answer. If the user has already said what to fix, in the arguments or before, do not ask again.
 
@@ -50,7 +52,7 @@ Fix the chosen numbers and nothing else. Then check the fixes alone:
 
 `perl "${CLAUDE_PLUGIN_ROOT}/scripts/collect.pl" --fixes MATERIAL`
 
-Start `change-review:verifier` with the `Material:` line it prints, then `Fixes for:` and the chosen findings. Tell the user what is fixed and what is not. Do not start another round without being asked.
+Start `change-review:verifier` with the `Material:` line it prints, then `Fixes for:` and the chosen findings. Then `record.pl check` with the new folder, as in step 4. Tell the user what is fixed and what is not. Do not start another round without being asked.
 
 Record the result with the new folder: `passed` when no `blocker` or `major` is open, or when the user has seen the open ones and chose to leave them. If the user chooses to fix nothing, record that choice with the first folder.
 

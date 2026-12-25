@@ -20,7 +20,8 @@ sub decision {
 my $cd = 'cd "C:/Temp/change-review/copy-abcd1234" &&';
 
 is(decision("$cd $_"), 'runs', $_) for
-	'node --test', 'timeout 60 pnpm test', 'npx --no vitest run', 'npm run add', 'python -m pytest -k install',
+	'node --test', 'timeout 60 npm test', 'npx --no vitest run', 'npm run add', 'node_modules/.bin/vitest run', '../../node_modules/.bin/tsc --noEmit', 'pnpm --version',
+	'uv run --no-sync pytest', 'npm exec --no -- vitest', 'bun test', 'python -m pytest -k install',
 	"node -e \"import('./src/price.js').then(console.log)\"", 'grep -rn "git push" docs',
 	"cat > try.mjs <<'EOF'\ngit push\nEOF\nnode try.mjs";
 
@@ -30,6 +31,9 @@ is(decision("$cd $_"), 'runs', $_) for
 is(decision("$cd $_"), 'deny', $_) for
 	'sed -i s/a/b/ node_modules/x/index.js', 'cp a.js "node_modules/x/a.js"', 'perl -pi -e 1 .venv/lib/x.py', 'echo 1 > vendor/x.go',
 	'cd node_modules/x && node -e 1', 'tee node_modules/x/a.js';
+is(decision("$cd $_"), 'deny', "$_ may install first") for
+	'pnpm exec vitest run', 'timeout 60 pnpm test', 'pnpm -r test', 'pnpm vitest', 'corepack pnpm test', 'yarn test', 'yarn', 'bunx vitest', 'poetry run pytest',
+	'uv run pytest', 'uvx ruff', 'pipenv run pytest', 'npm exec vitest', 'CI=1 pnpm exec vitest', 'bash -c "pnpm exec vitest"';
 is(decision('cd "C:/Temp/change-review/copy-abcd1234/node_modules/x" && ls'), 'deny', 'starting in a dependency');
 
 is(decision("$cd $_"), 'deny', $_) for

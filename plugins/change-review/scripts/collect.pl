@@ -17,7 +17,9 @@ use lib $FindBin::Bin;
 use File::Path ();
 use File::Spec ();
 use File::Temp ();
+use POSIX ();
 use ChangeReview::Copy ();
+use ChangeReview::Project ();
 use ChangeReview::Git qw(git git_ok lines default_branch native slashes worktree_tree);
 use ChangeReview::Transcripts ();
 
@@ -57,7 +59,9 @@ my $tmp = make_room();
 my $review = folder('code');
 $change->{root} = code_root($change);
 # Wrong versions are tried apart, where no other agent is reading.
-$change->{trial} = code_root($change) if !$opt{fixes} && $change->{root} ne $repo;
+my $only_words = !grep { $_->{path} !~ /\.(?:md|mdx|txt|rst|adoc)\z/i } @$files;
+$change->{trial} = code_root($change) if !$opt{fixes} && $change->{root} ne $repo && !$only_words;
+give_dependencies();
 my $size = size_of($files);
 my $shown = write_diff("$review/diff.patch", $change, $files);
 write_history("$review/history.md", $change, $files);
@@ -240,9 +244,17 @@ sub make_room {
 	File::Path::make_path($parent);
 	fail("cannot create $parent") if !-d $parent || !-w _;
 	# Old material holds code and messages: do not let it pile up.
-	for my $old (glob_dirs($parent)) {
-		ChangeReview::Copy::remove($old) if -M $old > 2;
+	my @old = grep { -M $_ > 2 } glob_dirs($parent);
+	return $parent if !@old;
+	# In the background: a copy with its dependencies takes a while.
+	my $pid = fork;
+	return $parent if $pid;
+	if (defined $pid) {
+		open STDIN, '<', File::Spec->devnull;
+		open $_, '>', File::Spec->devnull for \*STDOUT, \*STDERR;
 	}
+	ChangeReview::Copy::remove($_) for @old;
+	POSIX::_exit(0) if defined $pid;
 	return $parent;
 }
 
@@ -285,8 +297,30 @@ sub code_root {
 	unlink "$copy.index";
 	fail('git could not write out the reviewed files') if !$done;
 	ChangeReview::Copy::cut_links_out($copy);
-	$change->{linked} = [ChangeReview::Copy::link_dependencies($repo, $copy)];
 	return $copy;
+}
+
+# Remembers the project as it is, then gives the copies dependencies of their own.
+sub give_dependencies {
+	my @folders = $only_words ? () : ChangeReview::Copy::folders($repo);
+	my $before = $opt{fixes} ? slashes($opt{fixes}) : '';
+	# Nothing was installed since the review: its copy still fits.
+	my ($earlier) = $before ne '' ? slurp("$before/state") =~ /^copy\t(.+)/m : ();
+	my $same = $earlier && -d $earlier && ChangeReview::Project::compare($repo, "$before.project");
+	my $walk = ChangeReview::Copy::walk($repo, \@folders, most => $ChangeReview::Copy::MOST_FILES);
+	ChangeReview::Project::save("$review.project", ChangeReview::Project::look($repo, \@folders, $walk));
+	$change->{installed} = [];
+	return if !@folders || $change->{root} eq $repo;
+	if ($same && !%{ $same->{dependencies} }) {
+		@folders = grep { -d "$earlier/$_" } @folders;
+		ChangeReview::Copy::borrow_dependencies($earlier, $change->{root}, @folders);
+	}
+	elsif (my $why = ChangeReview::Copy::copy_dependencies($repo, $change->{root}, \@folders, $walk)) {
+		push @notes, "The installed dependencies were not copied: $why. The agents run only what works without them.";
+		return;
+	}
+	ChangeReview::Copy::borrow_dependencies($change->{root}, $change->{trial}, @folders) if $change->{trial};
+	$change->{installed} = [grep { -d "$change->{root}/$_" } @folders];
 }
 
 sub write_diff {
@@ -388,7 +422,7 @@ sub write_change {
 		. 'Size: ' . $size->{name} . " ($size->{lines} changed lines in $size->{files} files)\n"
 		. "Diff: diff.patch beside this file\n"
 		. ($change->{root} eq $repo ? "This is the project itself: read it, run nothing.\n"
-			: 'Installed dependencies, linked from the project: ' . (join(', ', @{ $change->{linked} }) || 'none') . "\n")
+			: 'Installed dependencies in the copy: ' . (join(', ', @{ $change->{installed} }) || 'none') . "\n")
 		. "\n"
 		. "## Changed files\n\nPaths are relative to the code. \"Line\" is where the file starts in diff.patch.\n\n"
 		. "| File | State | + | - | Line |\n| :- | :- | -: | -: | -: |\n";
@@ -409,7 +443,8 @@ sub write_change {
 sub write_state {
 	my ($dir, $change) = @_;
 	my $base = $change->{reviewed_base} // $change->{base};
-	spew("$dir/state", "base\t$base\nhead\t$change->{head}\ntree\t$change->{tree}\n");
+	spew("$dir/state", "base\t$base\nhead\t$change->{head}\ntree\t$change->{tree}\n"
+		. ($change->{root} eq $repo ? '' : "copy\t$change->{root}\n") . ($change->{trial} ? "second\t$change->{trial}\n" : ''));
 }
 
 sub stamp {
