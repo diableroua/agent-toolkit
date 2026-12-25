@@ -71,4 +71,4 @@ Transcripts are not a documented format. When the script does not understand the
 
 ## Tests
 
-`perl tests/run.pl` uses temporary repositories and invented transcripts. With pnpm installed, one of them lets pnpm relink the packages in a copy and compares the project byte for byte. It takes about two minutes on Windows, where starting git is slow.
+`perl tests/run.pl` uses temporary repositories and invented transcripts. With pnpm installed, one of them lets pnpm relink the packages in a copy and compares the project byte for byte. The dependency tests run again in a temporary folder with a second name. All of it takes five to eight minutes on Windows, where starting git is slow.

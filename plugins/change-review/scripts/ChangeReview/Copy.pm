@@ -111,24 +111,70 @@ sub point_to_copy {
 	close $out;
 }
 
-# Replaces a folder in a text, in every way of writing it: C:\a, C:\\a, C:/a, /c/a.
+# Which folder a path means. The same folder has many names: C:/Users/RUNNER~1
+# and C:/Users/runneradmin, a junction, a substituted drive, /tmp and
+# /private/tmp. So folders are compared by what the file system says.
+sub identity {
+	my ($path) = @_;
+	# For the drive itself "C:" would mean its current folder.
+	$path .= '/' if $path =~ /^[A-Za-z]:\z/;
+	my @stat = stat $path or return '';
+	return "$stat[0]:$stat[1]";
+}
+
+# Splits an absolute path at the folder $home, whatever name it has there.
+# Returns the length of that name, or undef when the path is not in it.
+sub reaches {
+	my ($path, $home) = @_;
+	while ($path =~ m{(?=[\\/\s]|\z)}g) {
+		my $end = $-[0];
+		next if !$end;
+		# At a blank the name of a folder may go on, or an argument begins.
+		next if substr($path, $end) =~ m{^(\s[^\\/]*)} && -e substr($path, 0, $end) . $1;
+		my $folder = slashes(substr $path, 0, $end);
+		# How launchers for WSL and Cygwin name a drive.
+		$folder =~ s{^/(?:mnt|proc/cygdrive)(?=/[a-z](?:/|\z))}{} if $WINDOWS;
+		return $end if identity($folder) eq $home;
+	}
+	return undef;
+}
+
+# Replaces a folder in a text by another, in every way of writing it: C:\a,
+# C:\\a, C:/a, /c/a, and by any other name that the folder has.
 sub replace_path {
 	my ($text, $from, $to) = @_;
+	my $home = identity($from);
+	return 0 if $home eq '';
+	my ($drive, $rest) = native($to) =~ m{^([A-Za-z]:)?/?(.*)};
+	my $start = $WINDOWS ? qr{(?<![A-Za-z])[A-Za-z]:(?=[\\/])|(?<![\w.\\/~-])/(?=\w)} : qr{(?:(?<=://)|(?<![\w.\\/~-]))/(?=[^/\s])};
 	my $count = 0;
-	my ($to_drive, $to_rest) = native($to) =~ m{^([A-Za-z]:)?/?(.*)};
-	my %seen;
-	for my $old (grep { !$seen{$_}++ } native($from), native(Cwd::abs_path($from) // $from)) {
-		my ($drive, $rest) = $old =~ m{^([A-Za-z]:)?/?(.*)};
-		my $names = join '[\\\\/]+', map { quotemeta } split m{/}, $rest;
-		my $end = qr{(?![\w.-])};
-		if ($drive) {
-			my $letter = substr $drive, 0, 1;
-			my $new_letter = substr $to_drive, 0, 1;
-			$count += $$text =~ s{(?<![A-Za-z])$letter:([\\/]+)$names$end}{ my $slash = $1; "$to_drive$slash" . join $slash, split m{/}, $to_rest }gie;
-			$count += $$text =~ s{/$letter/$names$end}{ '/' . lc($new_letter) . "/$to_rest" }gie;
+	my $new = '';
+	my $done = 0;
+	while ($$text =~ /$start/g) {
+		my $at = $-[0];
+		next if $at < $done;
+		# A path ends at a quote, a line end or what separates lists of paths.
+		my $colon = substr($$text, $at, 2) =~ /:/ ? 2 : 0;
+		my ($path) = substr($$text, $at + $colon, 4000) =~ /^([^"'`<>|*?;:\r\n\0]*)/;
+		$path = substr($$text, $at, $colon) . $path;
+		(my $single = $path) =~ s{\\\\}{\\}g;
+		my $length = reaches($single, $home) // next;
+		my $slash = $path =~ m{(\\\\|\\|/)} ? $1 : '/';
+		# The same length in the text, where separators may be doubled.
+		my $old = '';
+		for ($path =~ m{\\\\|.}gs) {
+			last if length($old =~ s{\\\\}{\\}gr) >= $length;
+			$old .= $_;
 		}
-		else { $count += $$text =~ s{(?<![\w.-])/$names$end}{/$to_rest}g }
+		my $name = $drive && !$colon ? '/' . lc(substr $drive, 0, 1) . "/$rest" : ($drive // '') . "/$rest";
+		$name = "$1$name" if $drive && !$colon && $path =~ m{^(/(?:mnt|proc/cygdrive))/[a-z]/};
+		$name = join $slash, split m{/}, $name if $colon;
+		$new .= substr($$text, $done, $at - $done) . $name;
+		$done = $at + length $old;
+		pos($$text) = $done;
+		$count++;
 	}
+	$$text = $new . substr $$text, $done if $count;
 	return $count;
 }
 
@@ -146,11 +192,8 @@ sub inside {
 		if ($_ eq '..') { pop @parts } else { push @parts, $_ }
 	}
 	$target = join '/', @parts;
-	for my $home ($repo, Cwd::abs_path($repo) // $repo) {
-		my ($a, $b) = $WINDOWS ? (lc "$target/", lc "$home/") : ("$target/", "$home/");
-		return substr $target, length "$home/" if index($a, $b) == 0 && length $a > length $b;
-	}
-	return undef;
+	my $length = reaches($target, identity($repo)) // return undef;
+	return $length < length $target ? substr $target, $length + 1 : undef;
 }
 
 sub free_space {
