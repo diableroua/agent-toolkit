@@ -19,13 +19,13 @@ In the repository, with the Bash tool:
 
 TARGET is `uncommitted`, a range `A..B`, a branch, or `#N` for a pull request. Leave it out for the current branch. If you have a scratchpad directory, add `--out` with its path. If the script fails, show its message and stop.
 
-## 2. Two reviewers
+## 2. Reviewers
 
-Start `change-review:code-reviewer` and `change-review:request-checker` at the same time, each with exactly the prompt line the script printed. Add nothing: a hook refuses other prompts. For size `small` start the request-checker with model `sonnet`.
+Start one agent for each prompt the script printed, all at the same time, each with exactly that prompt. For a large change these are two `change-review:code-reviewer` with different focus and one `change-review:request-checker`. Add nothing: a hook refuses other prompts. For size `small` start the request-checker with model `sonnet`.
 
 ## 3. Refute
 
-Merge findings with the same cause. If any is `blocker` or `major`, start one `change-review:verifier` with the code reviewer's `Material:` line, then `Findings:` and those findings, numbered and in the words of the reviewers. Do not add your opinion. Of the request-checker's findings pass on only `Missing or different`, as a statement of what the code does or lacks. `Not asked for` needs no verifier: the diff proves it.
+Merge findings with the same cause; when their severities differ, keep the higher. A finding that a code reviewer marked `ran` has been shown to fail and needs no verifier. If any other is `blocker` or `major`, start one `change-review:verifier` with the code reviewer's `Material:` line, then `Findings:` and only those findings, numbered and in the words of the reviewers. Do not add your opinion. Of the request-checker's findings pass on only `Missing or different`, as a statement of what the code does or lacks. `Not asked for` needs no verifier: the diff proves it.
 
 Drop what is refuted. Show what is unproved as a question.
 
@@ -33,13 +33,14 @@ Drop what is refuted. Show what is unproved as a question.
 
 In the user's language, one numbered list, the worst first: severity, file:line, what breaks and when, the fix. Include what is missing from the request and what nobody asked for. After the list:
 
+- what the code reviewer checked, in two or three lines, from "Checks": what was run, what was only read, what could not be checked. If nothing was run, say so plainly;
 - the number of refuted findings, if any;
 - questions, unclear points of the request, and the script's notes;
 - "read first", if the code reviewer gave it.
 
 If no request was found, say that the change was not compared with one. If you disagree with a finding, keep it and add your reason marked as the author's view.
 
-Record the result: `perl "${CLAUDE_PLUGIN_ROOT}/scripts/record.pl" passed MATERIAL`, with the code reviewer's folder. Use `failed` instead of `passed` while a `blocker` or `major` is open.
+Record the result: `perl "${CLAUDE_PLUGIN_ROOT}/scripts/record.pl" passed MATERIAL`, with the code reviewer's folder. Use `failed` instead of `passed` while a `blocker` or `major` is open. What nobody asked for fails a review only as a `major`, which means harm.
 
 Then ask which numbers to fix, and change nothing before the answer. If the user has already said what to fix, in the arguments or before, do not ask again.
 

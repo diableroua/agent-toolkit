@@ -24,8 +24,10 @@ Do not report bugs in general: another reviewer does. Do report code that does s
 ## Report
 
 - **Done**: one line per item, with file:line.
-- **Missing or different**: the user's words in quotes, what the change does instead, file:line, and `major`, or `minor` if it hardly matters.
-- **Not asked for**: file:line, what it changes for the user, and `major` if it alters behaviour, otherwise `minor`.
+- **Missing or different**: the user's words in quotes, what the change does instead, file:line, and the severity.
+- **Not asked for**: file:line, what it changes for the user, and the severity.
 - **Unclear request**: words that can mean two things, and the reading that the change took.
+
+Severity goes by harm, not by the fact of a difference. `major`: a wish is not met in a way the user will feel, a limit the user set is broken, or something nobody asked for costs the user data, money, safety or a behaviour they rely on. `minor`: everything else, however clearly it differs. Say the harm in a few words.
 
 Leave out an empty section. For a small change keep the report under ten lines.

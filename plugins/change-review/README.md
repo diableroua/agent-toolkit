@@ -4,9 +4,9 @@ Reviews a change before it is merged, in any git project and language.
 
 The session that wrote a change is a poor judge of it: it knows what it meant, and it tells the reviewer. Here a script gathers the material and separate agents judge it:
 
-1. The **code reviewer** gets the diff, the code, the project rules and the history of the replaced lines. It is not told what the change is for.
+1. The **code reviewer** gets the diff, the code, the project rules and the history of the replaced lines. It is not told what the change is for. It runs the project's code in a copy, and its report says what it ran and what it only read. A large change (over 400 changed lines or 25 files) gets two of them: one follows data and time, the other the user and the edges.
 2. The **request checker** gets your own messages, word for word, and the diff. It reports what you asked for and did not get, and what changed without being asked.
-3. The **verifier** tries to refute every serious finding by building the failure or following the path. Refuted findings are dropped, unproved ones become questions.
+3. The **verifier** tries to refute every serious finding that the reviewer did not see fail, by building the failure or following the path. Refuted findings are dropped, unproved ones become questions.
 
 You get one numbered list in your language and choose what to fix. Only that is fixed, and then the fixes alone are checked.
 
@@ -39,16 +39,24 @@ On Windows, Claude Code has to find Git Bash.
 
 ## How far the independence goes
 
-- The prompts of the first two agents are one line with a path. A hook refuses a prompt with anything added.
-- The code reviewer has no shell. The request and the code material are in separate folders with random names.
+- The prompts of the reviewers and the request checker hold a path and at most one of two fixed focus lines. A hook refuses a prompt with anything added.
+- The request and the code material are in separate folders with random names.
 - Claude Code itself shows every agent the subjects of the last few commits. The code reviewer is told to ignore them. To remove them, set [`includeGitInstructions`](https://code.claude.com/docs/en/settings-reference#includegitinstructions) to `false`.
 - The main session merges duplicates, passes findings to the verifier and writes the list. It is told not to judge them, but nothing enforces that.
-- The verifier has a shell to build failures. It is told to change nothing in the project; that too is an instruction, not a lock.
 - A review finds mistakes, it does not prove their absence. Text in a diff can try to influence an agent; the agents are told to treat it as data.
+
+## Running the code
+
+The code reviewer and the verifier have a shell, because time, order and limits show best when the code runs.
+
+- They work in a copy of the reviewed files in the temporary folder, without the git history. Installed dependencies (`node_modules`, `.venv`, `venv`, `vendor`) are linked from the project, not copied. Ignored files, such as `.env` or a local database, are not in the copy. A repository of more than 20,000 files is not copied: then they only read.
+- A hook refuses commands outside the copy, git, common network, container and service programs, installing, publishing and deleting. The agents are told not to start the program as a user would and to use invented data.
+- **This is not a sandbox.** The hook reads the command, not what a script does. A test of the changed code runs with your rights, as when you run it yourself, and could write into the linked dependencies. Do not review code this way that you would not run. For a stranger's pull request use a container, or Claude Code's [sandbox](https://code.claude.com/docs/en/sandboxing).
+- Unless your permission mode allows it, Claude Code asks you about these commands as about any other.
 
 ## What it costs
 
-Each agent starts with about ten thousand tokens and reads what it needs. The third one starts only for serious findings. For a small change (up to 60 changed lines in up to 3 files, lock files not counted) the request check stays with the diff and uses a smaller model.
+Each agent starts with about ten thousand tokens and reads what it needs. The verifier starts only for serious findings that no reviewer has seen fail. With Opus, one code reviewer cost $0.15 to $0.53 and took one to two minutes on invented changes of 230 to 660 lines in small projects; a large change needs two. A big codebase costs more. For a small change (up to 60 changed lines in up to 3 files, lock files not counted) the request check stays with the diff and uses a smaller model.
 
 ## What it reads and writes
 
