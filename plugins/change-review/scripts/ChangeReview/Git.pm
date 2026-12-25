@@ -85,7 +85,13 @@ sub worktree_tree {
 	return undef if !defined $top || !defined $index;
 	my $tmp = File::Temp->newdir;
 	my $copy = "$tmp/index";
-	File::Copy::copy($index, $copy) if -e $index;
+	if (-e $index) {
+		File::Copy::copy($index, $copy);
+		# Git compares the times of files with that of the index: a newer copy
+		# would hide an edit made in the same second as the last git command.
+		my $time = int((stat $index)[9]);
+		utime $time, $time, $copy;
+	}
 	local $ENV{GIT_INDEX_FILE} = native($copy);
 	return undef if !git_ok($top, 'add', '-A', '.');
 	my ($tree) = lines(git($top, 'write-tree'));
