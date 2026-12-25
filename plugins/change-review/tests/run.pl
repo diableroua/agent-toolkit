@@ -18,7 +18,7 @@ for my $file (sort keys %output) {
 	my $text = <$pipe> // '';
 	close $pipe;
 	(my $name = $file) =~ s{.*/}{};
-	my $count = () = $text =~ /^\s+(?:not )?ok /mg;
+	my $count = () = $text =~ /^\s*(?:not )?ok /mg;
 	print $? ? "FAILED $name\n$text\n" : "ok     $name ($count checks)\n";
 	$failed ||= $?;
 }

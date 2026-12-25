@@ -101,6 +101,9 @@ subtest 'only the fixes after a review' => sub {
 	is((read_file("$folder/state") =~ /^base\t(.*)/m)[0], (read_file("$first->{code}/state") =~ /^base\t(.*)/m)[0],
 		'and is recorded from the base of the review');
 	git($dir, 'reset', '-q', '--hard');
+	git($dir, 'checkout', '-q', 'main');
+	($text) = run_script($dir, 'collect.pl', '', '--out', "$out", '--fixes', $first->{code});
+	like($text, qr/check that branch out first/, 'another branch is not taken for the fixes');
 };
 
 subtest 'a pull request' => sub {

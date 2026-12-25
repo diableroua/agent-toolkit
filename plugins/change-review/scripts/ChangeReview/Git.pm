@@ -6,6 +6,7 @@ use strict;
 use warnings;
 use Exporter 'import';
 use File::Copy ();
+use File::Spec ();
 use File::Temp ();
 
 our @EXPORT_OK = qw(git git_ok lines default_branch native slashes
@@ -40,7 +41,7 @@ sub git {
 	local $ENV{GIT_OPTIONAL_LOCKS} = 0;
 	local $ENV{LC_ALL} = 'C';
 	open my $saved, '>&', \*STDERR or return undef;
-	open STDERR, '>', '/dev/null' or return undef;
+	open STDERR, '>', File::Spec->devnull or return undef;
 	my $pid = open my $pipe, '-|', 'git', '-C', native($dir), '-c', 'core.quotepath=off', @args;
 	open STDERR, '>&', $saved;
 	return undef if !$pid;

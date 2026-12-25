@@ -4,6 +4,7 @@ package Sandbox;
 
 use strict;
 use warnings;
+use Cwd qw(abs_path);
 use Exporter 'import';
 use File::Basename qw(dirname);
 use File::Path qw(make_path);
@@ -68,7 +69,7 @@ sub repo {
 	my $tmp = File::Temp->newdir;
 	push @keep, $tmp;
 	# As Claude Code writes it: C:/... on Windows, not /tmp/...
-	my $dir = ChangeReview::Git::native("$tmp") . '/shop';
+	my $dir = ChangeReview::Git::native(abs_path("$tmp")) . '/shop';
 	make_path($dir);
 	git($dir, 'init', '-q');
 	git($tmp, 'init', '-q', '--bare', 'remote.git');

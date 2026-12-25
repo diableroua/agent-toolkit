@@ -184,6 +184,8 @@ sub fixes {
 	my ($dir) = @_;
 	my %state = map { /^(\w+)\t(.*)/ ? ($1 => $2) : () } lines(slurp(slashes($dir) . '/state'));
 	fail("$dir is not the folder of a review") if !$state{tree};
+	fail('the reviewed commit is not in the current branch: check that branch out first')
+		if $head_now && commit($state{head}) && !git_ok($repo, 'merge-base', '--is-ancestor', $state{head}, 'HEAD');
 	my $now = worktree_tree($repo) // fail('git could not read the current files');
 	return {
 		name => 'fixes', base => $state{tree}, head => $head_now // $state{head}, tree => $now,

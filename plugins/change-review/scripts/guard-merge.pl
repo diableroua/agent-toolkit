@@ -7,6 +7,7 @@
 
 use strict;
 use warnings;
+use File::Spec ();
 use FindBin ();
 use lib $FindBin::Bin;
 
@@ -229,7 +230,7 @@ sub pull_request {
 		local $SIG{ALRM} = sub { die "timeout\n" };
 		alarm 10;
 		open my $saved, '>&', \*STDERR;
-		open STDERR, '>', '/dev/null';
+		open STDERR, '>', File::Spec->devnull;
 		chdir $dir;
 		my $pid = open my $pipe, '-|', 'gh', 'pr', 'view', @args, '--json', 'headRefOid,baseRefName';
 		open STDERR, '>&', $saved;
