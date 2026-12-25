@@ -25,7 +25,7 @@ Start `change-review:code-reviewer` and `change-review:request-checker` at the s
 
 ## 3. Refute
 
-Merge findings with the same cause. If any is `blocker` or `major`, start one `change-review:verifier` with the code reviewer's `Material:` line, then `Findings:` and those findings, numbered and in the words of the reviewers. Do not add your opinion. Pass on a finding of the request-checker as a statement of what the code does or lacks; whether it was wanted is not the verifier's question.
+Merge findings with the same cause. If any is `blocker` or `major`, start one `change-review:verifier` with the code reviewer's `Material:` line, then `Findings:` and those findings, numbered and in the words of the reviewers. Do not add your opinion. Of the request-checker's findings pass on only `Missing or different`, as a statement of what the code does or lacks. `Not asked for` needs no verifier: the diff proves it.
 
 Drop what is refuted. Show what is unproved as a question.
 
