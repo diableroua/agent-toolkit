@@ -23,3 +23,5 @@ Each plugin is a folder in `plugins/` with its own README and tests, and an entr
 claude plugin validate .
 perl plugins/change-review/tests/run.pl
 ```
+
+Raise the version in `plugin.json` with every change of a plugin: an installed plugin is updated only when it differs.
