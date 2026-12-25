@@ -79,7 +79,8 @@ subtest 'a workspace whose links are in every folder' => sub {
 	my $store = "$repo/node_modules/.pnpm/left\@1.0.0/node_modules/left";
 	write_file("$store/index.js", "module.exports = 'left';\n");
 	# As the system writes it: with backslashes on Windows only.
-	(my $back = $repo) =~ s{/}{\\}g if $windows;
+	my $back = $repo;
+	$back =~ s{/}{\\}g if $windows;
 	(my $twice = $back) =~ s{\\}{\\\\}g;
 	write_file("$repo/node_modules/.modules.yaml", qq({"virtualStoreDir": "$twice/node_modules/.pnpm", "near": "$twice-two"}));
 	write_file("$repo/node_modules/.bin/left", "exec $repo/node_modules/left/cli.js\n");
@@ -109,7 +110,8 @@ subtest 'a workspace whose links are in every folder' => sub {
 		unlike(read_file("$copy/node_modules/.bin/$_"), qr/\Q$repo\E|\Q$back\E/, "$name copy: $_ does not name the project") for 'left', 'left.cmd';
 	}
 	my $state = read_file("$got->{first}/node_modules/.modules.yaml");
-	(my $new = $got->{first}) =~ s{/}{\\\\}g if $windows;
+	my $new = $got->{first};
+	$new =~ s{/}{\\\\}g if $windows;
 	like($state, qr/"virtualStoreDir": "\Q$new\E[\\\/]+node_modules/, 'the state file names the copy');
 	like($state, qr/\Q$twice\E-two/, 'and leaves a longer name alone');
 	write_file("$got->{first}/node_modules/$_", "overwritten\n") for '.bin/left', '.modules.yaml', 'left/index.js';
@@ -142,7 +144,8 @@ subtest 'installed under another name of the project' => sub {
 	my $number = 0;
 	for my $name (@names) {
 		$number++;
-		(my $written = $name) =~ s{/}{\\\\}g if $windows;
+		my $written = $name;
+		$written =~ s{/}{\\\\}g if $windows;
 		link_to("$repo/node_modules/left$number", "$name/node_modules/.pnpm/left");
 		link_to("$repo/node_modules/core$number", "$name/packages/core");
 		write_file("$repo/node_modules/.bin/tool$number", "exec $name/node_modules/left/cli.js --all\n");
