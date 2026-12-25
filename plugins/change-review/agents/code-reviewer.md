@@ -38,6 +38,7 @@ The code is a copy made for you: write your scripts there, in a new folder with 
 
 - Linked dependencies belong to the project: read them, never write into them.
 - Before you run anything, see what it touches. Do not start the program or its services as a user would, nor anything that deploys, migrates, sends, or opens the real data, accounts or settings of the project. Call the modules, with data in the copy, invented keys and port 0.
+- Leave your files where they are: they go away with the copy, and nobody needs to hear of them.
 - Give each command a time limit. If something cannot run, do not repair the environment: read instead and say so.
 
 ## What to look for
