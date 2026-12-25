@@ -4,8 +4,8 @@ Reviews a change before it is merged, in any git project and language.
 
 The session that wrote a change is a poor judge of it: it knows what it meant, and it tells the reviewer. Here a script gathers the material and separate agents judge it:
 
-1. The **code reviewer** gets the diff, the code, the project rules and the history of the replaced lines. It is not told what the change is for. It runs the project's code in a copy, and its report says what it ran and what it only read. A large change (over 400 changed lines or 25 files) gets two of them: one follows data and time, the other the user and the edges.
-2. The **request checker** gets your own messages, word for word, and the diff. It reports what you asked for and did not get, and what changed without being asked.
+1. The **code reviewer** gets the diff, the code, the project rules and the history of the replaced lines. It is not told what the change is for. It runs the project's code in a copy, and its report says what it ran and what it only read. In a second copy it breaks the most important new behaviour on purpose and reports the wrong versions that no test notices. A large change (over 400 changed lines or 25 files) gets two of them: one follows data and time, the other the user and the edges.
+2. The **request checker** gets your own messages, word for word, and the diff. Beside a short or numbered answer ("2 - fix it") it also gets what Claude had written before it, up to 3,000 characters, marked as Claude's words. It reports what you asked for and did not get, and what changed without being asked.
 3. The **verifier** tries to refute every serious finding that the reviewer did not see fail, by building the failure or following the path. Refuted findings are dropped, unproved ones become questions.
 
 You get one numbered list in your language and choose what to fix. Only that is fixed, and then the fixes alone are checked.
@@ -49,8 +49,8 @@ On Windows, Claude Code has to find Git Bash.
 
 The code reviewer and the verifier have a shell, because time, order and limits show best when the code runs.
 
-- They work in a copy of the reviewed files in the temporary folder, without the git history. Installed dependencies (`node_modules`, `.venv`, `venv`, `vendor`) are linked from the project, not copied. Ignored files, such as `.env` or a local database, are not in the copy. A repository of more than 20,000 files is not copied: then they only read.
-- A hook refuses commands outside the copy, git, common network, container and service programs, installing, publishing and deleting. The agents are told not to start the program as a user would and to use invented data.
+- They work in copies of the reviewed files in the temporary folder, without the git history. Installed dependencies (`node_modules`, `.venv`, `venv`, `vendor`) are linked from the project, not copied. Ignored files, such as `.env` or a local database, are not in the copy. A repository of more than 20,000 files is not copied: then they only read.
+- A hook refuses commands outside the copy, git, common network, container and service programs, installing, publishing, deleting, and writing into linked dependencies. The agents are told not to start the program as a user would and to use invented data.
 - **This is not a sandbox.** The hook reads the command, not what a script does. A test of the changed code runs with your rights, as when you run it yourself, and could write into the linked dependencies. Do not review code this way that you would not run. For a stranger's pull request use a container, or Claude Code's [sandbox](https://code.claude.com/docs/en/sandboxing).
 - Unless your permission mode allows it, Claude Code asks you about these commands as about any other.
 
@@ -60,7 +60,7 @@ Each agent starts with about ten thousand tokens and reads what it needs. The ve
 
 ## What it reads and writes
 
-- **Reads**: the repository; the session transcripts of this project in `~/.claude/projects`, from which it takes only what you wrote; for a pull request also its description and linked issues, through `gh`.
+- **Reads**: the repository; the session transcripts of this project in `~/.claude/projects`, from which it takes what you wrote and the words of Claude that your short answers reply to; for a pull request also its description and linked issues, through `gh`.
 - **Writes**: material into a temporary folder, deleted by a later review after two days; `change-review/reviews.tsv` inside the git directory. Nothing is added to the project. For uncommitted changes git stores the file contents as loose objects, which it removes in time; for a pull request it fetches the commits.
 - **Sends**: nothing by itself. What the agents read goes to the model, as everything in a session does. Comments go to GitHub only when you ask.
 

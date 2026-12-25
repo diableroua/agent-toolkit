@@ -24,6 +24,14 @@ is(decision("$cd $_"), 'runs', $_) for
 	"node -e \"import('./src/price.js').then(console.log)\"", 'grep -rn "git push" docs',
 	"cat > try.mjs <<'EOF'\ngit push\nEOF\nnode try.mjs";
 
+is(decision("$cd $_"), 'runs', $_) for
+	'cp ../copy-abcd1234/src/a.js src/a.js', 'sed -i s/a/b/ src/vendors.js', 'sed -n 1,5p node_modules/x/index.js', 'cat vendor/x.go > look.txt';
+
+is(decision("$cd $_"), 'deny', $_) for
+	'sed -i s/a/b/ node_modules/x/index.js', 'cp a.js "node_modules/x/a.js"', 'perl -pi -e 1 .venv/lib/x.py', 'echo 1 > vendor/x.go',
+	'cd node_modules/x && node -e 1', 'tee node_modules/x/a.js';
+is(decision('cd "C:/Temp/change-review/copy-abcd1234/node_modules/x" && ls'), 'deny', 'starting in a dependency');
+
 is(decision("$cd $_"), 'deny', $_) for
 	'git log', 'timeout 5 git show HEAD', 'bash -c "git log"', 'curl http://example.com', 'npm ci', 'pnpm --filter web add x',
 	'npx vitest', 'pip install x', 'rm -rf node_modules', 'docker compose up', 'cat C:/work/shop/.env', 'ls /c/work/shop',

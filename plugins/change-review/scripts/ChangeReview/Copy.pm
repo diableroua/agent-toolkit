@@ -6,6 +6,7 @@ package ChangeReview::Copy;
 use strict;
 use warnings;
 use Cwd ();
+use File::Find ();
 use File::Path ();
 use ChangeReview::Git qw(git native slashes);
 
@@ -41,6 +42,17 @@ sub link_dependencies {
 	}
 	make_links($copy, @links);
 	return @names;
+}
+
+# A link that the repository itself holds may lead out of the copy.
+sub cut_links_out {
+	my ($copy) = @_;
+	my $home = Cwd::abs_path($copy);
+	File::Find::find({ no_chdir => 1, wanted => sub {
+		return if !-l $_;
+		my $real = Cwd::abs_path($_);
+		unlink $_ if !defined $real || index("$real/", "$home/") != 0;
+	} }, $copy);
 }
 
 sub entries {

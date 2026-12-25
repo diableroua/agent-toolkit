@@ -56,6 +56,8 @@ fail("nothing to review: $change->{name} has no changes") if !@$files;
 my $tmp = make_room();
 my $review = folder('code');
 $change->{root} = code_root($change);
+# Wrong versions are tried apart, where no other agent is reading.
+$change->{trial} = code_root($change) if !$opt{fixes} && $change->{root} ne $repo;
 my $size = size_of($files);
 my $shown = write_diff("$review/diff.patch", $change, $files);
 write_history("$review/history.md", $change, $files);
@@ -282,6 +284,7 @@ sub code_root {
 		&& git_ok($repo, 'checkout-index', '--all', "--prefix=$copy/");
 	unlink "$copy.index";
 	fail('git could not write out the reviewed files') if !$done;
+	ChangeReview::Copy::cut_links_out($copy);
 	$change->{linked} = [ChangeReview::Copy::link_dependencies($repo, $copy)];
 	return $copy;
 }
@@ -314,8 +317,13 @@ sub write_history {
 		return;
 	}
 	my @known = grep { $_->{status} ne 'A' && !$_->{binary} && !$_->{generated} } @$files;
-	push @notes, 'History covers the first 30 changed files only.' if @known > 30;
-	splice @known, 30 if @known > 30;
+	if (@known > 30) {
+		# Where most was replaced there is most to lose; deleted files last.
+		@known = sort { ($a->{status} eq 'D') <=> ($b->{status} eq 'D') || $b->{deleted} <=> $a->{deleted} || $a->{path} cmp $b->{path} } @known;
+		splice @known, 30;
+		push @notes, 'History covers only the 30 changed files with the most replaced lines.';
+		$text .= "Only the 30 changed files with the most replaced lines.\n\n";
+	}
 	for my $item (@known) {
 		my $diff = git($repo, 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '-M', $change->{base}, $change->{tree},
 			'--', $item->{old}, $item->{path}) // '';
@@ -376,6 +384,7 @@ sub write_change {
 	my %changed = map { $_->{path} => 1 } @$files;
 	my $text = "# The change\n\n"
 		. "Code: $change->{root}\n"
+		. ($change->{trial} ? "Second copy, for wrong versions: $change->{trial}\n" : '')
 		. 'Size: ' . $size->{name} . " ($size->{lines} changed lines in $size->{files} files)\n"
 		. "Diff: diff.patch beside this file\n"
 		. ($change->{root} eq $repo ? "This is the project itself: read it, run nothing.\n"
@@ -414,8 +423,16 @@ sub write_request {
 	my $until = !$change->{uncommitted} && $change->{head} ne ($head_now // '') ? commit_time($change->{head}) : undef;
 	my $found = ChangeReview::Transcripts::collect($repo, since => $since, until => $until, session => $opt{session});
 	my %label = (message => 'message', answer => 'answer to a question', suggestion => 'message suggested by Claude, sent by the user');
+	my %shown;
+	my $quoted = sub {
+		my ($quote) = @_;
+		return '' if !defined $quote;
+		return "(An answer to the same words of Claude as above.)\n\n" if $shown{$quote}++;
+		$quote =~ s/^/> /mg;
+		return "Claude's words before this message, NOT a request:\n\n$quote\n\n";
+	};
 	my $show = sub {
-		my $text = join '', map { "### " . stamp($_->{time}) . ", $label{$_->{kind}}\n\n$_->{text}\n\n" } @{ $_[0] };
+		my $text = join '', map { "### " . stamp($_->{time}) . ", $label{$_->{kind}}\n\n$_->{text}\n\n" . $quoted->($_->{quote}) } @{ $_[0] };
 		utf8::encode($text);
 		return $text;
 	};

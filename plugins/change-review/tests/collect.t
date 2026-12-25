@@ -42,6 +42,9 @@ subtest 'the current branch' => sub {
 	like($root, qr{/change-review/copy-\w{8}\z}, 'a copy of the code outside the project');
 	like(read_file("$root/shop/cart.js"), qr/length \+ 1/, 'with the reviewed files');
 	ok(!-e "$root/.git", 'and without the history');
+	my ($second) = $change =~ /^Second copy, for wrong versions: (.*)/m;
+	isnt($second, $root, 'and a second one');
+	is(read_file("$second/shop/cart.js"), read_file("$root/shop/cart.js"), 'with the same files');
 	my $diff = read_file("$got->{code}/diff.patch");
 	like($diff, qr/\+\treturn items\.length \+ 1;/, 'the diff');
 	unlike($diff, qr/package-lock/, 'without generated files');
@@ -103,6 +106,18 @@ subtest 'installed dependencies' => sub {
 	ok(-s "$repo/node_modules/$_/index.js", "the project keeps $_") for 'left', '@scope/right', 'core';
 };
 
+subtest 'links out of the repository' => sub {
+	plan skip_all => 'needs symbolic links' if $^O =~ /cygwin|msys|MSWin/;
+	my $repo = repo();
+	write_file("$repo-private/key", 'secret');
+	symlink "$repo-private", "$repo/out";
+	symlink 'price.js', "$repo/in.js";
+	write_file("$repo/new.js", "1\n");
+	my ($root) = read_file(collect($repo, 'uncommitted')->{code} . '/change.md') =~ /^Code: (.*)/m;
+	ok(!-l "$root/out", 'are not in the copy');
+	ok(-l "$root/in.js", 'others are');
+};
+
 subtest 'a large change' => sub {
 	my $repo = repo();
 	write_file("$repo/long.js", "1;\n" x 401);
@@ -112,6 +127,22 @@ subtest 'a large change' => sub {
 	is(scalar @prompts, 4, 'gets two code reviewers');
 	is($prompts[0], $prompts[2], 'with the same material');
 	isnt($prompts[1], $prompts[3], 'and different focus');
+};
+
+subtest 'history of many files' => sub {
+	my $repo = repo();
+	write_file("$repo/a$_.js", "1;\n" x 9) for 10 .. 40;
+	commit_file($repo, 'zeta.js', "1;\n" x 9);
+	git($repo, 'push', '-q');
+	write_file("$repo/a$_.js", "2;\n" . "1;\n" x 8) for 11 .. 40;
+	unlink "$repo/a10.js";
+	write_file("$repo/zeta.js", "2;\n" x 9);
+	my $got = collect($repo, 'uncommitted');
+	my $history = read_file("$got->{code}/history.md");
+	is(scalar(() = $history =~ /^## /mg), 30, 'thirty of them');
+	like($history, qr/most replaced lines\.\n\n## zeta\.js/, 'the one with the most replaced lines first');
+	unlike($history, qr/a10\.js/, 'a deleted file only when there is room');
+	like($got->{out}, qr/Note: History covers only the 30/, 'and it is said');
 };
 
 subtest 'other targets' => sub {
