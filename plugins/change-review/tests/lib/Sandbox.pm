@@ -23,6 +23,8 @@ write_file($gitconfig, "[user]\n\tname = Test\n\temail = test\@example.com\n[ini
 $ENV{GIT_CONFIG_GLOBAL} = $gitconfig;
 $ENV{GIT_CONFIG_NOSYSTEM} = 1;
 $ENV{CLAUDE_CONFIG_DIR} = "$home/claude";
+# Material of a run without --out must not stay in the real temporary folder.
+$ENV{TMPDIR} = "$home";
 delete $ENV{CHANGE_REVIEW_GUARD};
 my @keep = ($home);
 
