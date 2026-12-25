@@ -73,6 +73,58 @@ subtest 'only what the user wrote' => sub {
 	like($said, qr/Request: 9 message/, 'counted');
 };
 
+sub claude_says {
+	my ($text, %more) = @_;
+	my $stop = delete $more{stop} // 'end_turn';
+	return { type => 'assistant', timestamp => stamp_of(time + 4),
+		message => { role => 'assistant', stop_reason => $stop, content => [{ type => 'text', text => $text }] }, %more };
+}
+
+subtest 'what a short answer replies to' => sub {
+	my $ask = sub {
+		my $dir = changed_repo();
+		transcript($dir, 'one', @_);
+		return (request($dir))[0];
+	};
+	my $quote = qr/Claude's words before this message, NOT a request:\n\n/;
+	my $long = 'Please rewrite the way the shop counts its prices so that a discount is taken from the whole basket and not from each item, '
+		. 'and keep the old way for baskets that were paid before the first of May.';
+
+	my $got = $ask->(claude_says('NOISE old turn'), user_says($long), claude_says('NOISE narration', stop => 'tool_use'),
+		claude_says("Shall I round down?\nOr up?"), user_says('Да, так'));
+	like($got, qr/### [^\n]+\n\nДа, так\n\n$quote> Shall I round down\?\n> Or up\?\n/, 'is quoted beside it, in any language');
+	unlike($got, qr/NOISE/, 'without the work in between, and not for a full request');
+
+	$got = $ask->(claude_says('Proposal A'), { type => 'user', origin => { kind => 'task-notification' }, message => { role => 'user', content => 'NOISE' } },
+		claude_says('Agent finished'), user_says('yes'), user_says('2 too'));
+	like($got, qr/yes\n\n$quote> Proposal A\n> \n> Agent finished\n.*2 too\n\n\(An answer to the same words/s, 'all turns since the last message, once');
+
+	$got = $ask->(claude_says('Use euros?'), user_says($long), claude_says('NOISE working', stop => 'tool_use'),
+		{ type => 'attachment', timestamp => stamp_of(time + 6), attachment => {
+			type => 'queued_command', commandMode => 'prompt', origin => { kind => 'human' }, prompt => 'yes, euros' } });
+	like($got, qr/yes, euros\n\n$quote> Use euros\?/, 'a message typed during the work answers what came before it');
+	unlike($got, qr/NOISE/);
+
+	$got = $ask->(claude_says('I will round. Go on?', stop => 'tool_use'), user_says('go on'));
+	like($got, qr/$quote> I will round/, 'an interrupted turn');
+
+	my $list = join "\n", map { "$_. Finding $_: " . 'word ' x 60 . "END$_" } 1 .. 20;
+	$got = $ask->(claude_says("$list\n\nWhich ones?"), user_says("2 - fix it\n7, 8: leave\n" . 'because ' x 40));
+	like($got, qr/END2\n.*END7\n.*END8\n.*Which ones\?/s, 'of a long list the answered items and the end');
+	unlike($got, qr/END[3-6]\b|END1[0-3]/, 'not the others');
+	my ($part) = $got =~ /$quote(.*)/s;
+	cmp_ok(length $part, '<', 3300, 'of limited length');
+
+	$got = $ask->(claude_says('NOISE side', isSidechain => $true), user_says('yes'));
+	unlike($got, qr/NOISE|$quote/, 'not the words of other agents');
+
+	$got = $ask->({ type => 'user', timestamp => stamp_of(time + 7), message => { role => 'user', content => [{ type => 'tool_result', content => 'x' }] },
+		toolUseResult => { answers => { 'Rounding?' => 'Down' }, questions => [{ question => 'Rounding?',
+			options => [{ label => 'Down', description => 'Whole euros, cents dropped' }, { label => 'Up', description => 'NOISE' }] }] } });
+	like($got, qr/Answer: Down\n\n$quote> Down: Whole euros, cents dropped/, 'the description of a chosen option');
+	unlike($got, qr/NOISE/, 'not of the others');
+};
+
 subtest 'when and where' => sub {
 	my $dir = changed_repo();
 	my $elsewhere = "$dir-two";
