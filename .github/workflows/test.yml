@@ -14,5 +14,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - run: npm install --global pnpm
+        shell: bash
       - run: /usr/bin/perl plugins/change-review/tests/run.pl
         shell: bash

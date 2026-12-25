@@ -49,14 +49,17 @@ On Windows, Claude Code has to find Git Bash.
 
 The code reviewer and the verifier have a shell, because time, order and limits show best when the code runs.
 
-- They work in copies of the reviewed files in the temporary folder, without the git history. Installed dependencies (`node_modules`, `.venv`, `venv`, `vendor`) are linked from the project, not copied. Ignored files, such as `.env` or a local database, are not in the copy. A repository of more than 20,000 files is not copied: then they only read.
-- A hook refuses commands outside the copy, git, common network, container and service programs, installing, publishing, deleting, and writing into linked dependencies. The agents are told not to start the program as a user would and to use invented data.
-- **This is not a sandbox.** The hook reads the command, not what a script does. A test of the changed code runs with your rights, as when you run it yourself, and could write into the linked dependencies. Do not review code this way that you would not run. For a stranger's pull request use a container, or Claude Code's [sandbox](https://code.claude.com/docs/en/sandboxing).
+- They work in copies of the reviewed files in the temporary folder, without the git history. Installed dependencies (`node_modules`, `.venv`, `venv`, `vendor`) are copied too, because package managers and test tools write into them even when they only run something. No link in a copy leads into the project, and launchers and state files that name the project are changed to name the copy. Links to packages outside the project are left out. Above 120,000 files or 3 GB, or on a nearly full disk, the dependencies stay behind and the agents run only what works without them. Ignored files, such as `.env` or a local database, are not in the copy. A repository of more than 20,000 files is not copied: then they only read.
+- A hook refuses commands outside the copy, git, common network, container and service programs, installing, publishing, deleting, and writing into dependencies. It also refuses `pnpm`, `yarn`, `poetry run`, `uv run` and others that may install before they run a tool; the agents call the tool itself. The agents are told not to start the program as a user would and to use invented data.
+- The script remembers the size and time of every dependency file and the content of the project's other files, except ignored ones, and compares at the end. A file that names a copy proves damage: the review then says so first, names the files and the repair, and cannot be recorded as passed. If the dependencies changed without that sign, you are asked whether you installed something. Your own edits meanwhile are only mentioned.
+- **This is not a sandbox.** The hook reads the command, not what a script does. A test of the changed code runs with your rights, as when you run it yourself: it can write anywhere you can, if it names the place. Do not review code this way that you would not run. For a stranger's pull request use a container, or Claude Code's [sandbox](https://code.claude.com/docs/en/sandboxing).
 - Unless your permission mode allows it, Claude Code asks you about these commands as about any other.
 
 ## What it costs
 
 Each agent starts with about ten thousand tokens and reads what it needs. The verifier starts only for serious findings that no reviewer has seen fail. With Opus, one code reviewer cost $0.15 to $0.53 and took one to two minutes on invented changes of 230 to 660 lines in small projects; a large change needs two. A big codebase costs more. For a small change (up to 60 changed lines in up to 3 files, lock files not counted) the request check stays with the diff and uses a smaller model.
+
+On Windows, copying a workspace with 30,000 dependency files (600 MB) took about a minute, and the comparison at the end ten seconds. Changes of documents alone skip this.
 
 ## What it reads and writes
 
@@ -68,4 +71,4 @@ Transcripts are not a documented format. When the script does not understand the
 
 ## Tests
 
-`perl tests/run.pl` uses temporary repositories and invented transcripts. It takes about a minute and a half on Windows, where starting git is slow.
+`perl tests/run.pl` uses temporary repositories and invented transcripts. With pnpm installed, one of them lets pnpm relink the packages in a copy and compares the project byte for byte. It takes about two minutes on Windows, where starting git is slow.
