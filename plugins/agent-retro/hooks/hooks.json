@@ -1,0 +1,22 @@
+{
+	"description": "After about ten merges suggests a retro, once",
+	"hooks": {
+		"SessionStart": [
+			{
+				"matcher": "startup|resume",
+				"hooks": [
+					{ "type": "command", "command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/suggest.pl\"", "timeout": 5, "onFailure": "continue" }
+				]
+			}
+		],
+		"PostToolUse": [
+			{
+				"matcher": "Bash",
+				"hooks": [
+					{ "type": "command", "if": "Bash(git merge *)", "command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/suggest.pl\"", "timeout": 5, "onFailure": "continue" },
+					{ "type": "command", "if": "Bash(gh pr merge *)", "command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/suggest.pl\"", "timeout": 5, "onFailure": "continue" }
+				]
+			}
+		]
+	}
+}

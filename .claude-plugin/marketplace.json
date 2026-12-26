@@ -7,6 +7,11 @@
 			"name": "change-review",
 			"source": "./plugins/change-review",
 			"description": "Independent review of a change before it is merged: one agent reads the code without the author's story, one compares the change with the request, one tries to refute what they found"
+		},
+		{
+			"name": "agent-retro",
+			"source": "./plugins/agent-retro",
+			"description": "Looks back at how you and your agents worked, from the session history on this computer: what it cost, what went wrong more than once, and at most three changes of prompts, guides or settings worth trying"
 		}
 	]
 }
