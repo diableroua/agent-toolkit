@@ -31,11 +31,10 @@ sub merges {
 	}
 }
 
-# As if the plugin had come to the project a day ago.
-sub yesterday {
-	my ($name, %more) = @_;
-	my ($file) = grep { m{/\Q$name\E-\w+/state\.json\z} } files_in(data());
-	write_file($file, encode({ %{ state($name) }, first_seen => time - 86400, %more }));
+# As if the plugin had come to the project at another time, before any merge.
+sub came {
+	my ($dir, $time) = @_;
+	write_file(kept($dir) . '/first-seen.json', encode({ until => $time, tips => [] }));
 }
 
 my $dir = project('shop');
@@ -43,11 +42,14 @@ git($dir, 'commit', '-q', '--allow-empty', '-m', 'Start');
 $ENV{CLAUDE_PLUGIN_OPTION_MERGES} = 3;
 
 subtest 'silent until there are enough merges' => sub {
-	merges($dir, 3);
+	{
+		# Later than the hook, as those of the same second can seem to be.
+		local @ENV{qw(GIT_AUTHOR_DATE GIT_COMMITTER_DATE)} = ((time + 60) . ' +0000') x 2;
+		merges($dir, 3);
+	}
 	is(hook($dir), '', 'the first time it only notes the day');
-	yesterday('shop', first_seen => time + 5);
-	is(hook($dir), '', 'merges from before do not count');
-	yesterday('shop');
+	is(hook($dir), '', 'merges from before do not count, whatever their date');
+	came($dir, time - 86400);
 	$ENV{CLAUDE_PLUGIN_OPTION_MERGES} = 4;
 	is(hook($dir), '', 'one too few');
 	git($dir, 'commit', '-q', '--allow-empty', '-m', 'A commit is no merge');
@@ -66,26 +68,60 @@ subtest 'silent when it should not speak' => sub {
 	my $plain = data() . '/../no repository';
 	write_file("$plain/a.txt", '');
 	is(hook($plain), '', 'outside git');
-	is(state('no-repository'), undef, 'and nothing is kept');
+	ok(!-e kept($plain), 'and nothing is kept');
 };
 
 subtest 'speaks once' => sub {
-	my $said = hook($dir, hook_event_name => 'PostToolUse', tool_name => 'Bash');
-	like($said, qr{^4 merges since agent-retro was installed\. .*/agent-retro:retro.* Do not start it unasked}, 'three merges and a squashed request');
+	# Several sessions can begin at the same moment.
+	my $call = write_file(data() . '/call', encode({ hook_event_name => 'PostToolUse', tool_name => 'Bash', cwd => $dir }));
+	my @hooks = map { open my $pipe, '-|', "\"$^X\" \"" . script('suggest.pl') . "\" < \"$call\"" or die $!; $pipe } 1 .. 6;
+	my @said = grep { $_ ne '' } map { local $/; my $pipe = $_; <$pipe> // '' } @hooks;
+	is(scalar @said, 1, 'one of six hooks at once');
+	my $answer = decode($said[0])->{hookSpecificOutput};
+	is($answer->{hookEventName}, 'PostToolUse', 'names its event');
+	like($answer->{additionalContext}, qr{^4 merges since agent-retro was installed\. .*/agent-retro:retro.* Do not start it unasked}, 'three merges and a squashed request');
 	merges($dir, 1);
 	is(hook($dir), '', 'not a second time');
 };
 
 subtest 'and again after a retro' => sub {
+	# All commits have one date, so only the commits themselves tell what is new.
+	my $second = time;
+	local @ENV{qw(GIT_AUTHOR_DATE GIT_COMMITTER_DATE)} = ("$second +0000") x 2;
+	merges($dir, 2);
 	session($dir, 'aaaaaaaa-1', said('10:00', 'Go'));
 	measure($dir);
-	run_script('save.pl', 'Report', '--data', data(), '--project', $dir);
-	is(state('shop')->{suggested}, undef, 'the retro resets it');
-	is(hook($dir), '', 'nothing new was merged');
-	my $state = state('shop');
-	$state->{retros}[0]{until} = time - 86400;
-	yesterday('shop', retros => $state->{retros});
-	like(hook($dir), qr/^5 merges since the last retro/, 'counted from the last retro');
+	save($dir, 'Report');
+	my ($retro) = kept($dir);
+	# As if the retro had been in the second of the merges.
+	my $file = kept($dir) . "/retros/$retro->{name}.json";
+	write_file($file, encode({ %$retro, until => $second }));
+	$ENV{CLAUDE_PLUGIN_OPTION_MERGES} = 1;
+	is(hook($dir), '', 'merges of the same second before the retro do not count again');
+	merges($dir, 1);
+	like(hook($dir), qr/^1 merges since the last retro/, 'one of the same second after it does');
+
+	# The end of an older period: the second itself belongs to the next one.
+	write_file($file, encode({ %$retro, until => $second + 1, tips => [] }));
+	is(hook($dir), '', 'without the commits the time decides: older ones do not count');
+	write_file($file, encode({ %$retro, until => $second - 1, tips => ['0' x 39 . '1'] }));
+	like(hook($dir), qr/^\d+ merges/, 'commits that are gone do no harm');
+};
+
+subtest 'a retro saved while the hook runs' => sub {
+	my $other = project('race');
+	git($other, 'commit', '-q', '--allow-empty', '-m', 'Start');
+	session($other, 'bbbbbbbb-1', said('10:00', 'Go'));
+	merges($other, 1);
+	my $call = write_file(data() . '/call', encode({ hook_event_name => 'SessionStart', cwd => $other }));
+	for my $round (1 .. 4) {
+		came($other, 1_700_000_000 + $round);
+		measure($other, '--all');
+		my @hooks = map { open my $pipe, '-|', "\"$^X\" \"" . script('suggest.pl') . "\" < \"$call\"" or die $!; $pipe } 1 .. 3;
+		save($other, "Report $round");
+		for my $pipe (@hooks) { my @rest = <$pipe> }
+		is(scalar(my @all = kept($other)), $round, 'is kept');
+	}
 };
 
 subtest 'ten without a setting' => sub {
@@ -93,7 +129,7 @@ subtest 'ten without a setting' => sub {
 	my $other = project('other');
 	git($other, 'commit', '-q', '--allow-empty', '-m', 'Start');
 	hook($other);
-	yesterday('other');
+	came($other, time - 86400);
 	git($other, 'commit', '-q', '--allow-empty', '-m', "Request (#$_)") for 1 .. 9;
 	is(hook($other), '', 'nine are not enough');
 	git($other, 'commit', '-q', '--allow-empty', '-m', 'Request (#10)');

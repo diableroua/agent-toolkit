@@ -41,6 +41,7 @@ sub short_name {
 	my ($file) = @_;
 	my ($session, $agent) = $file =~ m{([^/]+)/subagents/(?:.*/)?([^/]+)\.jsonl\z};
 	($session) = $file =~ m{([^/]+)\.jsonl\z} if !defined $session;
+	tr/A-Za-z0-9_-//cd for grep { defined } $session, $agent;
 	return substr($session, 0, 8) . (defined $agent ? '/' . substr $agent, 0, 14 : '');
 }
 
@@ -127,9 +128,10 @@ sub assistant {
 			$reply->{lost} = $written < $before - $tokens{read} ? $written : $before - $tokens{read};
 			$reply->{pause} = $at->{time} - $at->{answered};
 			$reply->{waited} = $at->{waited};
+			$reply->{switched} = $at->{model} ne $reply->{model};
 		}
 	}
-	@$at{qw(context answered)} = ($tokens{input} + $tokens{read} + $written, $at->{time});
+	@$at{qw(context answered model)} = ($tokens{input} + $tokens{read} + $written, $at->{time}, $reply->{model});
 	# The first lines of a reply can be written before it is complete.
 	$reply->{tokens} = \%tokens if $tokens{output} > $reply->{tokens}{output};
 	$at->{reply} = $reply;

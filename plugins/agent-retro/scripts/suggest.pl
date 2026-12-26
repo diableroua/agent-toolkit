@@ -1,16 +1,18 @@
 #!/usr/bin/env perl
 
 # Hook: after enough merges since the last retro tells Claude, once, that it
-# may offer one. It reads a small file and one git log, and never the history.
-# Whatever goes wrong, it stays silent and the session goes on.
+# may offer one. It reads a few small files and one git log, never the history.
+# It only creates files of its own, so it can take nothing from a retro that is
+# being saved. Whatever goes wrong, it stays silent and the session goes on.
 
 use strict;
 use warnings;
 use FindBin ();
 use lib $FindBin::Bin;
 use AgentRetro::Json qw(decode encode);
-use AgentRetro::Project qw(git roots store load keep);
+use AgentRetro::Project qw(git roots tips store load create retros);
 
+local $SIG{__WARN__} = sub { };
 eval {
 	my $after = $ENV{CLAUDE_PLUGIN_OPTION_MERGES} // '';
 	$after = 10 if $after !~ /^\d+\z/;
@@ -21,22 +23,22 @@ eval {
 	exit 0 if !$call->{cwd} || $call->{agent_id};
 
 	my $root = (roots($call->{cwd}))[0];
-	my $file = store($data, $root) . '/state.json';
-	my $state = load($file);
-	exit 0 if $state->{suggested};
-	my $last = $state->{retros} && $state->{retros}[-1];
-	my $since = $last ? $last->{until} : $state->{first_seen};
-	if (!$since) {
-		# Merges count from the day the plugin came to the project.
-		keep($file, { %$state, first_seen => time }) if defined git($root, 'rev-parse', '--git-dir');
+	my $store = store($data, $root);
+	my $last = (retros($store))[-1];
+	# Without a retro merges count from the day the plugin came to the project.
+	my $from = $last // load("$store/first-seen.json");
+	if (!$from->{until}) {
+		create("$store/first-seen.json", { until => time, tips => [tips($root)] }) if defined git($root, 'rev-parse', '--git-dir');
 		exit 0;
 	}
-	# Merge commits, and pull requests squashed into one commit.
-	my $log = git($root, 'log', '--ignore-missing', '--first-parent', "--since=\@$since", '-n', 1000, '--format=%P%x09%s',
-		map({ "refs/heads/$_" } qw(main master trunk)), 'refs/remotes/origin/HEAD') // '';
+	my $mark = "$store/suggested-$from->{until}";
+	exit 0 if -e $mark;
+	# Merge commits, and pull requests squashed into one commit. The time alone
+	# would count those of its own second again.
+	my $log = git($root, 'log', '--ignore-missing', '--first-parent', "--since=\@$from->{until}", '-n', 1000, '--format=%P%x09%s',
+		@AgentRetro::Project::BRANCHES, '--not', @{ $from->{tips} || [] }) // '';
 	my $merges = grep { /^\w+ \w/ || /\(#\d+\)$/ } split /\n/, $log;
-	exit 0 if $merges < $after;
-	keep($file, { %$state, suggested => time });
+	exit 0 if $merges < $after || !create($mark, '');
 	print encode({ hookSpecificOutput => { hookEventName => $call->{hook_event_name}, additionalContext =>
 		"$merges merges since " . ($last ? 'the last retro' : 'agent-retro was installed')
 		. '. When the present piece of work is finished, tell the user in one sentence that /agent-retro:retro can look at how the work with agents went.'

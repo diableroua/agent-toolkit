@@ -8,7 +8,7 @@ use Exporter 'import';
 use POSIX ();
 use Time::Local ();
 
-our @EXPORT_OK = qw(epoch moment local_time quote mask commas);
+our @EXPORT_OK = qw(epoch moment local_time quote name mask commas);
 
 # Seconds of a UTC time as the history writes it.
 sub epoch {
@@ -31,17 +31,32 @@ sub moment {
 
 sub local_time { return POSIX::strftime('%Y-%m-%d %H:%M', localtime $_[0]) }
 
+# Words that name a secret: DB_PASSWORD, jwtSecretKey, --api-key.
+my $SECRET = qr/(?:pass(?:word|wd|phrase)|(?<=_)pass|pwd|secret|token|(?:api|access|private|auth)[_-]?key|credentials?)(?:[_-]?key)?/i;
+# A value in quotes, which can themselves be escaped, or one word.
+my $VALUE = qr/(?!["'\\]*\[masked)(?:(\\?["'])(?:(?!\g{-1}).)+\g{-1}|[^\s"',;&\\]+)/;
+
 # Whatever looks like a key, a token or a password.
 sub mask {
 	my ($text) = @_;
 	$text =~ s/-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)/[masked]/gs;
-	$text =~ s{(://[^/\s:@]*:)[^/\s@]+@}{$1\[masked]@}g;
-	$text =~ s/\b((?:Bearer|Basic)\s+)(?=\S*\d)[\w.~+\/=-]{8,}/$1\[masked]/gi;
-	$text =~ s/((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)["']?\s*[:=]\s*["']?)(?!\[masked)[^\s"',;&]{4,}/$1\[masked]/gi;
+	# In addresses: a user with or without a password, webhooks, signed links.
+	$text =~ s{(://)(?!git@)([^/\s:@"']*:)?[^/\s@"']+@}{$1 . ($2 // '') . '[masked]@'}ge;
+	$text =~ s{(https?://[^\s"'<>/]*(?:/[^\s"'<>/]*)*?(?:hooks|webhook)[^\s"'<>/]*/)[^\s"'<>)]+}{$1\[masked]}gi;
+	$text =~ s{(/bot)\d+:[\w-]+}{$1\[masked]}g;
+	$text =~ s{([?&](?:key|sig|signature|auth|code|x-amz-\w+)=)[^&\s"'<>]+}{$1\[masked]}gi;
+	$text =~ s{\b(Bearer\s+)(?=\S*\d|\S{16})[\w.~+/=-]{8,}}{$1\[masked]}gi;
+	$text =~ s{\b(Basic\s+)(?=[\w+/]+[A-Z\d=+/])[\w+/]{6,}={0,2}}{$1\[masked]}g;
+	$text =~ s/(\bAuthorization["']?\s*[:=]\s*+(?:\\?["'])?+)(?!(?:Basic|Bearer)\b|\[masked)[^"'\r\n\\]+/$1\[masked]/gi;
+	$text =~ s/((?:^|\s)(?:-u|--user)[ =]["']?[^\s:"']+:)[^\s"']+/$1\[masked]/g;
+	$text =~ s/((?:^|[\s"'])--?[\w-]*$SECRET(?:\s+|=))(?!-)$VALUE/$1\[masked]/g;
+	$text =~ s/($SECRET\\?["']?\s*(?:=>|:=|={1,3}|:)\s*)$VALUE/$1\[masked]/g;
 	$text =~ s/\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abeoprs]|npm|hf)[-_][\w-]{16,}/[masked]/g;
 	$text =~ s/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{8,}\.[\w-]+(?:\.[\w-]*)?/[masked]/g;
-	# Long runs of letters and digits without a word in them.
+	# Long runs of letters and digits without a word in them; with a slash only
+	# when capitals and digits touch, as they seldom do in a path.
 	$text =~ s/(?<![A-Za-z0-9+_])(?=[A-Za-z+_]*\d)[A-Za-z0-9+_]{32,}={0,2}/[masked]/g;
+	$text =~ s{(?<![\w+/.-])(?=[\w+/]*(?:[A-Z]\d|\d[A-Z]))(?=[\w+/]*[a-z])[A-Za-z0-9+/]{32,}={0,2}(?![\w.-])}{[masked]}g;
 	return $text;
 }
 
@@ -63,6 +78,14 @@ sub quote {
 	$text = substr($text, 0, $longest - 1) . "\x{2026}" if length $text > $longest;
 	utf8::encode($text);
 	return $text;
+}
+
+# A name from the history (a model, a tool, a skill) for use inside a line: in
+# backticks, without what could give it a meaning there.
+sub name {
+	my ($text, $longest) = @_;
+	($text //= '') =~ tr/`|<>#*//d;
+	return '`' . quote($text, $longest // 80) . '`';
 }
 
 sub commas {

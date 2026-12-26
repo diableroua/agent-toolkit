@@ -13,8 +13,9 @@ use File::Spec ();
 use File::Temp ();
 use lib dirname(__FILE__) . '/../../scripts';
 use AgentRetro::Json qw(encode decode);
+use AgentRetro::Project ();
 
-our @EXPORT = qw(project git write_file read_file files_in session agent_file said reply calls result measure run_script data state row $PLUGIN);
+our @EXPORT = qw(project git write_file read_file files_in session agent_file said reply calls result measure run_script script save data kept row $PLUGIN);
 our $PLUGIN = File::Spec->rel2abs(dirname(__FILE__) . '/../..');
 
 # Not "my": no sub uses it, so it would be deleted at once.
@@ -22,11 +23,11 @@ our $tmp = File::Temp->newdir;
 my $home = "$tmp";
 if ($^O =~ /cygwin|msys/) { chomp($home = `cygpath -m -l '$home'`) }
 if ($^O eq 'darwin') { require Cwd; $home = Cwd::abs_path($home) }
-$ENV{CLAUDE_CONFIG_DIR} = "$home/claude";
+$ENV{CLAUDE_CONFIG_DIR} = "$home/claude folder";
 $ENV{GIT_CONFIG_GLOBAL} = "$home/gitconfig";
 $ENV{GIT_CONFIG_NOSYSTEM} = 1;
 $ENV{TZ} = 'UTC0';
-delete @ENV{qw(CLAUDE_PLUGIN_DATA CLAUDE_PLUGIN_OPTION_MERGES)};
+delete @ENV{qw(CLAUDE_PLUGIN_DATA CLAUDE_PLUGIN_OPTION_MERGES CLAUDE_CODE_PLUGIN_CACHE_DIR)};
 write_file("$home/gitconfig", "[user]\n\tname = Test\n\temail = test\@example.com\n[init]\n\tdefaultBranch = main\n");
 
 my $scripts = "$home/plug in/scripts";
@@ -42,7 +43,7 @@ write_file("$home/plug in/prices.json", <<'PRICES');
 } }
 PRICES
 
-sub data { return "$home/plugin data" }
+sub data { return "$ENV{CLAUDE_CONFIG_DIR}/plugins/data/agent-retro-test" }
 
 sub write_file {
 	my ($path, $text) = @_;
@@ -149,23 +150,31 @@ sub run_script {
 	return wantarray ? ($out, $? >> 8) : $out;
 }
 
+sub script { return "$scripts/$_[0]" }
+
 sub measure {
 	my ($dir, @args) = @_;
 	return scalar run_script('measure.pl', '', '--data', data(), '--project', $dir, @args);
 }
 
-# The kept state of the only project whose folder begins with this name.
-sub state {
-	my ($name) = @_;
-	my ($file) = grep { m{/\Q$name\E-\w+/state\.json\z} } files_in(data());
-	return $file ? decode(read_file($file)) : undef;
+# Saves a retro; without a head there is no experiment.
+sub save {
+	my ($dir, $text, @args) = @_;
+	$text = "Experiment: none\n\n$text" if !@args && $text =~ m{^\s*+(?!\w+:)\S};
+	return scalar run_script('save.pl', $text, '--data', data(), '--project', $dir, @args);
+}
+
+# The folder where the plugin keeps what it knows of a project, and its retros.
+sub kept {
+	my ($dir) = @_;
+	my $store = AgentRetro::Project::store(data(), (AgentRetro::Project::roots($dir))[0]);
+	return wantarray ? AgentRetro::Project::retros($store) : $store;
 }
 
 # The cells of the first row of a summary that begins with this cell.
 sub row {
 	my ($summary, $first) = @_;
-	my ($row) = $summary =~ /^\Q$first\E \| (.*)$/m or return undef;
-	return $row;
+	return $summary =~ /^`\Q$first\E` \| (.*)$/m || $summary =~ /^\Q$first\E \| (.*)$/m ? $1 : undef;
 }
 
 1;
