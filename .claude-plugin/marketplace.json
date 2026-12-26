@@ -12,6 +12,19 @@
 			"name": "agent-retro",
 			"source": "./plugins/agent-retro",
 			"description": "Looks back at how you and your agents worked, from the session history on this computer: what it cost, what went wrong more than once, and at most three changes of prompts, guides or settings worth trying"
+		},
+		{
+			"name": "stage-link",
+			"source": "./plugins/stage-link",
+			"description": "One process of development from Superpowers and these plugins: names the next stage when one ends, asks before a stage is left out, and shows before a merge what is missing"
+		},
+		{
+			"name": "superpowers",
+			"source": { "source": "github", "repo": "obra/superpowers", "sha": "522986dabe61efd8bee711a6ffe30df679cf6195" },
+			"defaultEnabled": false,
+			"homepage": "https://github.com/obra/superpowers",
+			"license": "MIT",
+			"description": "Design, plan, and build with tests first, by Jesse Vincent. The original repository, fixed to version 7.1.0, which stage-link was tested with. Installed switched off: stage-link asks in each project"
 		}
 	]
 }
