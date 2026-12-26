@@ -63,7 +63,7 @@ subtest 'killed at once' => sub {
 	isnt($code, 0, 'a second run in the same project is refused');
 	like($busy, qr/^Another mutation run is at work/, 'with the reason');
 	like((run($dir, '', '--recover'))[0], qr/^A mutation run is still at work on/, 'a run that is at work is left alone');
-	like((run(other_name($dir), '', '--recover', '--hook', 'SessionStart'))[0], qr/still at work on/, 'a session that starts in this project hears of it');
+	like((run($_, '', '--recover', '--hook', 'SessionStart'))[0], qr/still at work on/, 'a session that starts in this project hears of it') for $dir, other_name($dir);
 	is((run(project(), '', '--recover', '--hook', 'SessionStart'))[0], '', 'one in another project does not');
 	like(read_file("$dir/limit.pl"), qr/< 10/, 'with its mutant');
 
