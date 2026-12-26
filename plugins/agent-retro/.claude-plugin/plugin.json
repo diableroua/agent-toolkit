@@ -1,0 +1,16 @@
+{
+	"name": "agent-retro",
+	"version": "0.1.0",
+	"description": "Looks back at how you and your agents worked, from the session history on this computer: what it cost, what went wrong more than once, and at most three changes of prompts, guides or settings worth trying",
+	"author": { "name": "diableroua" },
+	"keywords": ["retrospective", "cost", "prompts", "context-engineering"],
+	"userConfig": {
+		"merges": {
+			"type": "number",
+			"title": "Merges before a suggestion",
+			"description": "After how many merges since the last retro Claude may offer one, once. 0 means never.",
+			"default": 10,
+			"min": 0
+		}
+	}
+}
