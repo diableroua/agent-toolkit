@@ -16,7 +16,7 @@ claude plugin install spec-sync@diableroua-agent-toolkit
 
 ## compare
 
-1. **A script gathers what you wanted**, in time order: the first documents, also PDF, and from the session history on this computer your messages, your answers to questions, plans you approved and your reasons when you refused a call. Beside a message stand the words of Claude that it answers, so "yes, 2" keeps its item 2, and shortened what Claude said in the turns before. Every line is marked: yours, Claude's, or from a document or a paste. What had to be cut is marked and named, so that you can give it whole.
+1. **A script gathers what you wanted**, in time order: the first documents, also PDF, and from the session history on this computer your messages, your answers to questions, plans you approved and your reasons when you refused a call. Beside a message stand the words of Claude that it answers, so "yes, 2" keeps its item 2, and after them what Claude said in the turns before, the older ones shortened. Every line is marked: yours, Claude's, or from a document or a paste. What had to be cut is marked and named, so that you can give it whole.
 2. **An agent that has seen neither the spec nor the code** writes requirements with checks from this alone, each with its sources and days. A later decision replaces an earlier one, so a difference from your first document is no fault if you changed your mind.
 3. **Other agents compare**: one or more hold each requirement against the spec, the plan and the code; one goes the other way and looks for what nobody asked for, what only the spec promises, and sources that contradict each other. What only running can show is run by the main session if it is safe, otherwise it stays "cannot be checked". Nobody guesses about databases, ports or production.
 4. **Another agent tries to refute** every serious finding. A script chooses which ones, not the main session.
@@ -48,7 +48,7 @@ The history does not always tell who typed a message.
 - A message that came through another program is used and marked: it can be your chat application or a script.
 - If one agent types into the terminal of another session, that looks like you. The script lists the sessions with their first words; `--without SESSION` leaves one out.
 - Your answers, approvals and refusals through a tool count only from the tools that ask you. A file or a command that prints the same words does not pass for you.
-- When you go back to an earlier point of a conversation, what you leave stays in the history. It is marked and is no decision. Two windows in one session, forks and summaries are told apart from this. If you leave a fork or a session unfinished, nothing shows that, and its messages count.
+- When you go back to an earlier point of a conversation, what you leave stays in the history. It is marked and is no decision. Forks, summaries and two windows in one session are told apart from this; of two windows that began at the same point, only once Claude goes on in the first. If you leave a fork or a session unfinished, nothing shows that, and its messages count.
 - Sessions in a removed folder with the project's name, in a folder above it and in a separate repository inside it are named and not read, until you add them with `--also DIR`.
 - Pasted text is marked only when Claude Code marked it.
 - It cannot see what you said on another computer, on claude.ai or in a history that is deleted. It compares the first day of the history with the first commit and tells you of the gap. Give an exported conversation as a document to fill it.

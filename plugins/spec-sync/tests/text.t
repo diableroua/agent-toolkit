@@ -19,14 +19,14 @@ is(mask($_), $_, "leaves: $_") for 'the token budget', 'apps/web/src/components/
 sub bytes { my ($text) = @_; utf8::encode($text); return $text }
 is(mask(bytes($_->[0])), bytes($_->[1]), 'password in words: ' . bytes($_->[0])) for (
 	['the password is hunter2horse, change it', 'the password is [masked], change it'], ['Password hunter2horse works', 'Password [masked] works'],
-	['the password is "hunter2horse"', 'the password is "[masked]"'], ["password: swordfish\nnext line", "password: [masked]\nnext line"],
+	['password: requiredness', 'password: [masked]'], ['PASSWORD=required', 'PASSWORD=[masked]'], ['the password is "hunter2horse"', 'the password is "[masked]"'], ["password: swordfish\nnext line", "password: [masked]\nnext line"],
 	["\x{43f}\x{430}\x{440}\x{43e}\x{43b}\x{44c}: qwerty123", "\x{43f}\x{430}\x{440}\x{43e}\x{43b}\x{44c}: [masked]"],
 	["\x{41f}\x{430}\x{440}\x{43e}\x{43b}\x{44c} \x{2014} qwerty123.", "\x{41f}\x{430}\x{440}\x{43e}\x{43b}\x{44c} \x{2014} [masked]"],
 	["\x{43f}\x{430}\x{440}\x{43e}\x{43b}\x{44c}: swordfish", "\x{43f}\x{430}\x{440}\x{43e}\x{43b}\x{44c}: [masked]"],
 	["la contrase\x{f1}a es hunter2horse", "la contrase\x{f1}a es [masked]"], ['das Passwort ist hunter2horse', 'das Passwort ist [masked]'],
 	["\x{5bc6}\x{7801}\x{ff1a}hunter2horse", "\x{5bc6}\x{7801}\x{ff1a}[masked]"],
 );
-is(mask(bytes($_)), bytes($_), 'leaves: ' . bytes($_)) for 'password: at least 12 characters', 'Sign-in with a password: D1, given up in M52', 'password: M142', 'the password is too short', 'hash the password with sha256', 'a password of 12 characters',
+is(mask(bytes($_)), bytes($_), 'leaves: ' . bytes($_)) for 'password: at least 12 characters', 'Sign-in with a password: D1, given up in M52', 'password: M142', 'Password: required', 'Password: bcrypt', 'password: optional, 12 characters', 'the password to 1Password', "\x{41f}\x{430}\x{440}\x{43e}\x{43b}\x{44c}: \x{43e}\x{431}\x{44f}\x{437}\x{430}\x{442}\x{435}\x{43b}\x{435}\x{43d}", 'the password is too short', 'hash the password with sha256', 'a password of 12 characters',
 	'password sha256 hash', 'reset the password in 2 days', "\x{43f}\x{430}\x{440}\x{43e}\x{43b}\x{44c} \x{43e}\x{442} 12 \x{441}\x{438}\x{43c}\x{432}\x{43e}\x{43b}\x{43e}\x{432}";
 is(mask("x\n-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\ny"), "x\n[masked]\ny");
 

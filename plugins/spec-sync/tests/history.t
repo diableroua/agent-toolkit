@@ -83,7 +83,7 @@ subtest 'what an answer refers to' => sub {
 	my $list = join "\n", "# Proposals", map { "$_. Proposal $_ " . 'word ' x 60 . "END$_\n   1. a detail of $_" } 1 .. 20;
 	my $ask = sub { return intent_of(claude('05 10:00', "$list\n\nWhich ones?"), said('05 10:01', $_[0])) };
 	$got = $ask->('yes, 2');
-	like($got, qr/\| yes, 2\n.*\n> \[only the items that the answer names\]\n> 2\. Proposal 2 .*END2\n>    1\. a detail of 2\n.*Which ones\?\n/s, '"yes, 2" keeps item 2 with its details');
+	like($got, qr/\| yes, 2\n.*\n> \[only the items with a number or letter that stands in the answer\]\n> 2\. Proposal 2 .*END2\n>    1\. a detail of 2\n.*Which ones\?\n/s, '"yes, 2" keeps item 2 with its details');
 	unlike($got, qr/END[13-9]\b|END1[0-5]/, 'and not the others');
 	$got = $ask->("7 no\n9-10: leave, from 2026-03-05");
 	like($got, qr/END7\n.*END9\n.*END10\n/s, 'numbers of several lines and ranges');
@@ -108,20 +108,27 @@ subtest 'what an answer refers to' => sub {
 };
 
 subtest 'only the last finished turn is answered' => sub {
-	my @turns = (said('05 09:00', 'Go'), claude('05 09:01', "The shop has 1 basket.\n\n" . 'NOISE of the first turn. ' x 40 . 'Delete the old data?'), claude('05 09:02', 'NOISE narration', stop => 'tool_use'),
+	my @turns = (said('05 09:00', 'Go'), claude('05 08:58', 'NOISE of an old turn. ' x 40 . 'Add a page?'), claude('05 09:01', 'The first turn. ' x 400 . 'Delete the old data?'), claude('05 09:02', 'NOISE narration', stop => 'tool_use'),
 		claude('05 09:30', 'The test has ended. Shall I round down?'), said('05 09:31', 'yes'));
 	my $got = intent_of(@turns);
-	like($got, qr/\| yes\nClaude's words that it answers:\n> The test has ended\. Shall I round down\?\nClaude's earlier words, of 2026-03-05 09:01:\n> \[only the end\]\n> .*Delete the old data\?\n\n/,
+	like($got, qr/\| yes\nClaude's words that it answers:\n> The test has ended\. Shall I round down\?\n.*Claude's earlier words, of 2026-03-05 09:01:\n> \[only the end\]\n> .*Delete the old data\?\n\n/s,
 		'a "yes" stands beside the last question, the one before under its own time');
-	my ($earlier) = $got =~ /earlier words.*?\n(.*?)\n\n/s;
-	cmp_ok(length $earlier, '<', 350, 'and shortened');
+	my ($before, $older) = $got =~ /earlier words, of \S+ 08:58:\n(.*?)Claude's earlier words, of \S+ 09:01:\n(.*?)\n\n/s ? ($2, $1) : ('', '');
+	cmp_ok(abs(length($before) - 4000), '<', 50, 'at a length that keeps its question with the options');
+	like($older, qr/Add a page\?$/);
+	cmp_ok(length $older, '<', 350, 'and still older ones shortened');
 
 	my $list = join "\n", map { "$_. Proposal $_ " . 'word ' x 100 . "END$_" } 1 .. 12;
 	$got = intent_of(claude('05 10:00', "$list\n\nWhich ones?"), claude('05 10:05', 'The agent is ready.'), said('05 10:06', '3: yes'));
-	like($got, qr/answers:\n> The agent is ready\.\nClaude's earlier words.*\n> \[only the items that the answer names\]\n> 3\. .*END3\n/, 'what the answer names is looked up in the earlier turns');
+	like($got, qr/answers:\n> The agent is ready\.\nClaude's earlier words.*\n> \[only the items with a number or letter that stands in the answer\]\n> 3\. .*END3\n/, 'what the answer names is looked up in the earlier turns');
 	unlike($got, qr/END4/);
-	$got = intent_of(claude('05 10:00', "$list\n\nWhich ones?"), claude('05 10:05', "Or better:\n$list"), said('05 10:06', '3: yes'));
-	is(scalar(() = $got =~ /END3/g), 1, 'unless the last turn has it');
+	$got = intent_of(claude('05 10:00', "$list\n\nWhich ones?"), claude('05 10:05', "The tests have ended:\n1. NOISE one\n2. all passed\n3. none was slow"), said('05 10:06', '3: yes'));
+	like($got, qr/answers:\n> The tests have ended:.*earlier words.*?\n> 3\. Proposal 3 .*END3\n/s, 'also when the last turn has a list of its own');
+	$got = intent_of(claude('05 10:00', "Which way?\n\n- Cash: " . 'word ' x 150 . "\n- Cards: " . 'word ' x 150 . "\n\nI would take cards."), claude('05 10:05', 'The agent is ready. I wait for your answer to the question above.'), said('05 10:06', 'cash'));
+	like($got, qr/I wait for your answer.*earlier words.*\n> Which way\?\n>\n> - Cash: .*\n> - Cards: .*\n>\n> I would take cards\.\n/s, 'and when it only points to the question above');
+	unlike($got, qr/only the/, 'which is then there as a whole');
+	$got = intent_of(claude('05 09:00', "$list\n\nWhich ones?"), claude('05 10:00', 'One.'), claude('05 10:05', 'Two.'), said('05 10:06', '3: yes'));
+	like($got, qr/earlier words, of 2026-03-05 09:00:\n.*\n> 3\. .*END3\n/, 'and in still older turns');
 
 	$got = intent_of(map({ claude("05 10:0$_", "Turn $_ is over.", message => { role => 'assistant', id => "m$_", stop_reason => 'end_turn', content => [{ type => 'text', text => "Turn $_ is over." }] }) } 1 .. 7), said('05 10:10', 'Fine'));
 	is_deeply([$got =~ /^> (.*)$/mg], [map { "Turn $_ is over." } 7, 3 .. 6], 'not more than four earlier ones');
@@ -196,9 +203,12 @@ subtest 'a way that the user left' => sub {
 	my $got = intent($printed);
 	is_deeply([$got =~ /^## (M\d+) \|.*LEFT/mg], ['M2', 'M3'], 'is marked');
 	like($got, qr/\| euros\nClaude's words that it answers:\n> Euros or dollars\?\n\n/, 'and what stands there answers nothing outside it');
-	like($printed, qr/^Note: 2 message\(s\) stand in a part of a conversation that the user left/m);
+	like($printed, qr/^Note: .* stand in a part of a conversation that the user left/m);
 	is_deeply([sort grep { SpecSync::Json::decode(read_file(run_of($printed) . '/sources.json'))->{$_}{left} } qw(M1 M2 M3 M4 M5)], ['M2', 'M3'], 'also for the next steps');
-	like(intent_of(chain(@start, @wrong, said('05 10:10', 'A library', after => undef))), qr/M1 .*LEFT.*M2 .*LEFT.*M3 .*LEFT.*message\n\n\| A library\n\n/s, 'back to the beginning');
+	like($printed, qr/^Note: M2, M3 stand in a part/m, 'by their numbers');
+	$got = intent_of(chain(@start, @wrong, said('05 10:10', 'A library', after => undef)));
+	unlike($got, qr/LEFT:/, 'a message without a parent begins a new conversation');
+	like($got, qr/\| A library\n\n/, 'which answers nothing before it');
 
 	my $left = sub { return scalar(() = intent_of(@_) =~ /LEFT:/g) };
 	my $summary = said('05 10:07', 'NOISE summary', isCompactSummary => 1);
@@ -214,6 +224,15 @@ subtest 'a way that the user left' => sub {
 		type => 'queued_command', commandMode => 'prompt', origin => { kind => 'human' }, prompt => 'Typed meanwhile' } }, said('05 10:09', 'Go on', after => 'done'))), 0, 'nor a message that was typed during the work');
 	is($left->(chain(@start, said('05 10:02', 'In window one'), claude('05 10:03', 'Yes', id => 'one'), said('05 10:04', 'In window two', after => 'asked'), claude('05 10:05', 'Yes', id => 'two'),
 		said('05 10:06', 'One again', after => 'one'), claude('05 10:07', 'Yes'), said('05 10:08', 'Two again', after => 'two'))), 0, 'nor two windows that write into one session');
+
+	my @two = (@start, said('05 10:02', 'In window one', id => 'p1'), said('05 10:03', 'In window two', after => 'asked', id => 'p2'));
+	is($left->(chain(@two)), 1, 'two windows from one point look like a way back');
+	is($left->(chain(@two, claude('05 10:04', 'Yes', after => 'p1'), claude('05 10:05', 'Yes', after => 'p2'))), 0, 'until Claude goes on in the first');
+	is($left->(chain(@two, tool('05 10:04', 'x', 'x', after => 'p1'), claude('05 10:05', 'Yes', after => 'p2'))), 1, 'not when it goes on in the second');
+	$got = intent_of(chain(@start, said('05 10:02', 'One'), claude('05 10:03', 'Yes', id => 'one'), said('05 10:04', 'Two', after => 'asked'), claude('05 10:05', 'Yes', id => 'two'),
+		said('05 10:06', 'One again', after => 'one'), said('05 10:07', 'Two again', after => 'two'), claude('05 10:08', 'Yes'),
+		{ type => 'attachment', timestamp => stamp('05 10:08'), after => 'one', attachment => { type => 'queued_command', commandMode => 'prompt', origin => { kind => 'human' }, prompt => 'Meanwhile in one' } }, said('05 10:09', 'Instead of that', after => 'two')));
+	is_deeply([$got =~ /LEFT:.*\n\n\| (.*)/g], ['Two again'], 'only the branch that was left, not what the other window wrote meanwhile');
 
 	my $dir = project('forked');
 	my @tree = chain(@start, @wrong, said('05 10:10', 'euros', after => 'asked'));

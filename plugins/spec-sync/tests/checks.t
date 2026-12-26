@@ -60,6 +60,10 @@ subtest 'nothing private in any document' => sub {
 	my ($out, $failed) = run_script('check-private.pl', '', '--data', data(), '--project', $dir, 'spec.md', 'new.md');
 	like($out, qr/^spec\.md: 2 changed.*\nspec\.md: line 5 holds .*\nspec\.md: line 4 repeats .*\nnew\.md: .*\nProblems: 2$/m, 'several files at once');
 	is($failed, 1);
+
+	commit_file($dir, '02 09:00', 'old.md', "password=hunter2x\nC:\\Users\\somebody\\shop\nold\n");
+	write_file("$dir/old.md", "password=hunter2x\nC:\\Users\\somebody\\shop\nnew\n");
+	like($check->('old.md'), qr/^old\.md: 1 changed line\(s\) looked at\nNo problem found/, 'keys and home folders on lines that were there before are not reported');
 };
 
 subtest 'documentation points to what exists' => sub {

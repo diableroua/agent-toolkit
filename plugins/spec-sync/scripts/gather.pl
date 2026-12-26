@@ -59,7 +59,7 @@ my $stamp = POSIX::strftime('%Y%m%d-%H%M%S', localtime);
 keep("$store/latest.txt", '');
 my $run = File::Temp::tempdir("run-$stamp-XXXX", DIR => $store);
 my $intent = File::Temp::tempdir('intent-XXXXXXXX', DIR => $run);
-my (%sources, %letters, @cuts);
+my (%sources, %letters, @cuts, @left);
 my $size = write_intent();
 keep("$run/sources.json", encode(\%sources) . "\n");
 keep("$run/project.md", about_project());
@@ -227,6 +227,7 @@ HEAD
 	for my $entry (@entries) {
 		my $id = $entry->{kind} . ++$number{ $entry->{kind} };
 		$sources{$id} = { time => $entry->{time}, about => $entry->{about}, map { $entry->{$_} ? ($_ => $entry->{$_}) : () } qw(left private file) };
+		push @left, $id if $entry->{left};
 		push @cuts, map { "$id ($_)" } @{ $entry->{cuts} || [] };
 		File::Copy::copy($entry->{pdf}, "$intent/$id.pdf") or die "$intent/$id.pdf: $!\n" if $entry->{pdf};
 		$place->("\n## $id | " . (defined $entry->{time} ? local_time($entry->{time}) : 'the entries have days of their own') . " | $entry->{title}\n\n");
@@ -297,8 +298,7 @@ sub print_summary {
 	for my $doc (grep { @days && !$_->{given} && $_->{time} > $days[0] } @documents) {
 		print "Note: $doc->{name} has a day after the first message, so it overrides what the user said before that day. Ask the user when it was written, and give that day: --doc $doc->{name}=DAY\n";
 	}
-	my $left = grep { $_->{left} } @messages;
-	print "Note: $left message(s) stand in a part of a conversation that the user left by going back to an earlier point. They are marked and are no decisions.\n" if $left;
+	print "Note: ", join(', ', splice @left, 0, 20), @left ? ' and ' . @left . ' more' : '', " stand in a part of a conversation that the user left by going back to an earlier point, so they are marked and are no decisions. A second window on the same session can look the same: ask the user if one of them still holds.\n" if @left;
 	print "Note: cut because of their length: ", join('; ', splice @cuts, 0, 20), @cuts ? '; ' . @cuts . ' more' : '', ". If the rest matters, give the whole text as a file with --doc FILE=DAY.\n" if @cuts;
 	print "Note: $found->{lost} answer(s) or approval(s) of the user could not be read: the question or the tool is not in the history.\n" if $found->{lost};
 	my %why = (separate => 'in a repository of its own inside the project', gone => 'in a folder that no longer exists', above => 'in a folder above the project');

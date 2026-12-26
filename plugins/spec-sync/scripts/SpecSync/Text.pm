@@ -47,6 +47,9 @@ my $PASSWORD = qr/\b(?i:password|passphrase|passcode|passwort|kennwort|mot de pa
 	|(?:\xd0\x9f|\xd0\xbf)\xd0\xb0\xd1\x80\xd0\xbe\xd0\xbb(?:[\xd0\xd1][\x80-\xbf])+|\xe5\xaf\x86\xe7\xa0\x81|\xe5\xaf\x86\xe7\xa2\xbc|\xe3\x83\x91\xe3\x82\xb9\xe3\x83\xaf\xe3\x83\xbc\xe3\x83\x89|\xeb\xb9\x84\xeb\xb0\x80\xeb\xb2\x88\xed\x98\xb8/x;
 # The entries of our own reports: "Sign-in with a password: D1, given up in M52".
 my $ENTRY = qr/[DJMRS]\d{1,4}(?![\w-])/;
+# What is said about a password instead of giving it. As bytes, like above.
+my $ABOUT = qr/(?:(?i:required|optional|missing|invalid|incorrect|wrong|empty|none|null|undefined|unknown|unset|hidden|masked|hashed|encrypted|changed|expired|forgotten|string|text|true|false|yes|no
+	|md5|sha-?\d+|[bs]crypt|argon2\w*|pbkdf2)|(?:не)?обязател[\x80-\xff]+|неверн[\x80-\xff]+|пуст[\x80-\xff]+|забыт[\x80-\xff]*|скрыт[\x80-\xff]*|нет|да)(?![\w\x80-\xff-])/x;
 # What can stand between it and the value: "is", a colon, a dash, or nothing.
 my $SAYS = qr/[ \t]*(?:[:=]|\xef\xbc\x9a|-|\xe2\x80[\x93\x94]|(?<![\w])(?i:is|was|ist|lautet|es|est|\xc3\xa9|\xc3\xa8|to|\xd1\x8d\xd1\x82\xd0\xbe)(?![\w\x80-\xff])[ \t]*:?)?[ \t]*/;
 
@@ -68,10 +71,10 @@ sub mask {
 	$text =~ s/((?:^|\s)(?:-u|--user)[ =]["']?[^\s:"']+:)[^\s"']+/$1\[masked]/g;
 	$text =~ s/((?:^|[\s"'])--?[\w-]*$NAME(?:\s+|=))(?!-)$VALUE/$1\[masked]/g;
 	# Not "password: at least 12 characters", where words without a digit go on.
-	$text =~ s/($NAME\\?["']?$IS)(?!(?<=:\s)(?:$ENTRY|[a-z]+(?:[ \t]+[^\s"']+){2}))$VALUE/$1\[masked]/g;
+	$text =~ s/($NAME\\?["']?$IS)(?!(?<=:\s)(?:$ENTRY|$ABOUT|[a-z]+(?:[ \t]+[^\s"']+){2}))$VALUE/$1\[masked]/g;
 	# In a sentence only a value with letters and digits, which is no algorithm.
-	$text =~ s/($PASSWORD$SAYS["'`]?)(?!\[masked|(?i:sha|md|base|utf|argon|pbkdf|scrypt|bcrypt|aes|rsa|v)-?\d)(?=[^\s\d]*\d)(?=[^\sA-Za-z\x80-\xff]*[A-Za-z\x80-\xff])[^\s"'`,;]{6,}/$1\[masked]/g;
-	$text =~ s/($PASSWORD[ \t]*(?:[:=]|\xef\xbc\x9a)[ \t]*)(?!\[masked|$ENTRY)[^\s"'`,;]{4,}[ \t]*$/$1\[masked]/mg;
+	$text =~ s/($PASSWORD$SAYS["'`]?)(?!\[masked|1Password\b|(?i:sha|md|base|utf|argon|pbkdf|scrypt|bcrypt|aes|rsa|v)-?\d)(?=[^\s\d]*\d)(?=[^\sA-Za-z\x80-\xff]*[A-Za-z\x80-\xff])[^\s"'`,;]{6,}/$1\[masked]/g;
+	$text =~ s/($PASSWORD[ \t]*(?:[:=]|\xef\xbc\x9a)[ \t]*)(?!\[masked|$ENTRY|$ABOUT)[^\s"'`,;]{4,}[ \t]*$/$1\[masked]/mg;
 
 	$text =~ s/(\b(?:TOKEN|SECRET|CREDENTIALS?)=)$VALUE/$1\[masked]/g;
 	$text =~ s/(\b$WORD\\?["']?$IS)(?=\\?["']|(?=[^\s"',;&\\]*\d)(?=[^\s"',;&\\]*[a-z])[^\s"',;&\\]{8})$VALUE/$1\[masked]/gi;

@@ -19,8 +19,8 @@ our @EXPORT_OK = qw(messages parts);
 # Letters of one message, of a pasted block in it, and of a plan that the user
 # approved.
 my ($LONGEST, $PASTED, $PLAN) = (40_000, 10_000, 30_000);
-# Of Claude's words before a short message, before a long one, in earlier
-# turns, and of the items that an answer names.
+# Of Claude's words before a short message, before a long one, in turns before
+# the last two, and of the items that an answer names.
 my ($QUOTE, $QUESTION, $EARLIER, $ITEMS) = (4_000, 600, 300, 8_000);
 # Turns of Claude before the last one that are shown.
 my $TURNS = 4;
@@ -176,17 +176,15 @@ sub names_in {
 }
 
 # The items of a list in Claude's words that have one of the wanted names, with
-# their details. Notes which names were found.
+# their details.
 sub items_of {
-	my ($text, $wanted, $found) = @_;
+	my ($text, $wanted) = @_;
 	my ($items, $on, $depth) = ('', 0, 0);
 	for my $line (split /\n/, $text) {
 		my ($indent, $name) = $line =~ /^(\s*)[|*#(\-\s]*(?:\p{L}{3,}\s+)?(\d{1,2}|\p{Lu})(?=\*{0,2}(?:[.):|]|\s+[-\x{2013}\x{2014}]))/;
 		if (defined $name && (!$on || length $indent <= $depth)) { ($on, $depth) = ($wanted->{$name}, length $indent) }
 		elsif ($line =~ /^#/) { $on = 0 }
-		next if !$on;
-		$items .= "$line\n";
-		$found->{$name} = 1 if defined $name;
+		$items .= "$line\n" if $on;
 	}
 	return $items;
 }
@@ -194,8 +192,9 @@ sub items_of {
 # The part of Claude's words that a message needs: all of them when they are
 # short, otherwise the items that the message names, and the end, where the
 # question usually is. The rules look at no words, so they hold in every
-# language. Gives also the end of the turns before, with the items that the
-# last one does not have: a user can come back after several turns.
+# language. Gives the same of the turn before the last, as a user can answer
+# that one when the last asks nothing or has a list of its own. Of still older
+# turns only the items and a short end.
 sub quotes_for {
 	my ($message, @turns) = @_;
 	utf8::decode(my $answer = $message->{text});
@@ -205,22 +204,20 @@ sub quotes_for {
 	my @quotes;
 	for my $turn (reverse @turns) {
 		utf8::decode(my $text = mask($turn->{text}));
-		my (%found, $result);
+		my $result;
 		if (length $text > $longest) {
-			my $items = items_of($text, \%wanted, \%found);
+			my $items = items_of($text, \%wanted);
 			my $over = length($items) - $ITEMS;
 			if ($over > 0) {
 				$items = substr($items, 0, $ITEMS) . "\n[cut here: $over more characters]\n";
 				push @{ $message->{cuts} }, "the items that it names, $over characters";
 			}
-			$result = "[only the items that the answer names]\n$items\n" if $items ne '';
+			$result = "[only the items with a number or letter that stands in the answer]\n$items\n" if $items ne '';
 			$text = "[only the end]\n" . substr $text, -($items ne '' && $longest > 1000 ? 1000 : $longest);
 		}
-		else { items_of($text, \%wanted, \%found) }
 		utf8::encode($text = ($result // '') . $text);
 		push @quotes, { time => $turn->{time}, text => $text };
-		delete @wanted{ keys %found };
-		$longest = $EARLIER;
+		$longest = @quotes == 1 ? $QUOTE : $EARLIER;
 	}
 	return @quotes;
 }
@@ -235,7 +232,7 @@ sub read_session {
 	# The records that have an id: { up, words, message, before }. "up" is the
 	# place of the record before, -1 for the first of a conversation.
 	my (@tree, %place);
-	my $prompt;
+	my ($prompt, $marked);
 	# Claude's texts since the last message of the user, and the turns that
 	# this message could see.
 	my (@said, @before);
@@ -256,6 +253,9 @@ sub read_session {
 			$place{ $record->{uuid} } = @tree;
 			push @tree, $here;
 		}
+		# Claude goes on there, so it was not left: a second window had
+		# written into the same session.
+		not_left(\@tree, $here->{up}) if $marked && $here && $type eq 'assistant';
 		if (my $words = eval { spoken($record) }) {
 			push @said, $words;
 			$here->{words} = $words if $here;
@@ -267,10 +267,13 @@ sub read_session {
 		if ($here) {
 			my $typed = !$message->{queued} && $message->{kind} =~ /^(?:message|suggestion|program)\z/;
 			if ($typed && defined $prompt && $here->{up} < $prompt) {
-				my $back = is_above(\@tree, $here->{up}, $prompt);
-				# Not a way back: two windows write into one session.
-				if (!$back) { for (my $at = $here->{up}; $at >= 0; $at = $tree[$at]{up}) { delete $tree[$at]{message}{left} if $tree[$at]{message} } }
-				else { $_->{left} = 1 for grep { defined } map { $_->{message} } @tree[$here->{up} + 1 .. $#tree - 1] }
+				# Without a record before it a message begins a new conversation.
+				if ($here->{up} >= 0 && is_above(\@tree, $here->{up}, $prompt)) {
+					my $branch = $prompt;
+					$branch = $tree[$branch]{up} while $tree[$branch]{up} != $here->{up};
+					$tree[$_]{message}{left} = $marked = 1 for grep { $tree[$_]{message} && is_above(\@tree, $branch, $_) } $branch .. $#tree - 1;
+				}
+				else { not_left(\@tree, $here->{up}) }
 				(my $said, @before) = heard(\@tree, $here->{up});
 				@said = @$said;
 			}
@@ -308,6 +311,15 @@ sub is_above {
 	my ($tree, $high, $low) = @_;
 	$low = $tree->[$low]{up} while $low > $high;
 	return $low == $high;
+}
+
+# Takes the mark from the branch that goes on after a place.
+sub not_left {
+	my ($tree, $at) = @_;
+	for (; $at >= 0; $at = $tree->[$at]{up}) {
+		my $message = $tree->[$at]{message} or next;
+		last if !delete $message->{left};
+	}
 }
 
 # Claude's words from a place back to the last message of the user, and the
