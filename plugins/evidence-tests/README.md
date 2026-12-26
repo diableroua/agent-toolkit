@@ -64,15 +64,16 @@ Tried with Claude Code 2.1.357: the skill is loaded when the agent runs as a sub
 
 ## Cost
 
-Measured with Sonnet, four runs:
+Measured with Sonnet, five runs:
 
 | Task | Cost | Time |
 | :- | :- | :- |
 | Tests for one new function with four rules | $0.20 | 1.5 minutes |
 | Audit of a small Python project, 8 rules and 8 tests | $0.31 | 3 minutes |
+| Audit of a small Python project whose tests take two minutes, 6 rules | $0.28 | 10 minutes |
 | Audit of one folder in a large TypeScript workspace, twice | $0.78 and $0.63 | 27 and 18 minutes |
 
-In the last one nearly all the time went into slow tests of other packages that ran for each surviving mutant. The method has since been told to spend at most five minutes on that.
+In the last one nearly all the time went into slow tests of other packages that ran for each surviving mutant. The method has since been told to spend at most five minutes on that. In the trial with slow tests, made afterwards, it took six.
 
 ## Requirements
 
