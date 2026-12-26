@@ -13,7 +13,7 @@ is((script($dir, 'status'))[0], "Branch cart: done: build (1 commit(s)); open: d
 is((script($dir, 'leave-out', 'plan', 200, 'one task,', "in\tone file"))[1], 0, 'a stage is left out');
 like(note($dir), qr/\tcart\t\w{40}\tplan\tleft out\tup to 200 lines: one task, in one file$/m, 'with its reason on one line');
 like((script($dir, 'status'))[0], qr/left out: plan \(one task, in one file\); open: design, review, merge/, 'and the status says so');
-for (['leave-out', 'plan'], ['leave-out', 'plan', 'why'], ['leave-out', 'plan', 9, ' '], ['leave-out', 'lunch', 9, 'why'], ['leave-out', 'merge', 9, 'why'], ['decline'], ['decline', 'lunch'], []) {
+for (['leave-out', 'plan'], ['leave-out', 'plan', 'why'], ['leave-out', 'plan', 'small', 'why'], ['leave-out', 'plan', 9, ' '], ['leave-out', 'lunch', 9, 'why'], ['leave-out', 'merge', 9, 'why'], ['decline'], ['decline', 'lunch'], []) {
 	my ($out, $code) = script($dir, @$_);
 	ok($code, "refused: stage.pl @$_");
 }

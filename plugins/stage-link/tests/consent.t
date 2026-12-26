@@ -78,6 +78,8 @@ subtest 'a stage begun in the main folder for a branch in a worktree' => sub {
 	git($dir, 'branch', 'shop');
 	later($dir, -600);
 	like(asked($dir, 'git merge cart'), qr/stages: proof, review/, 'where two could be meant it counts for none');
+	my $repo = StageLink::Branch::open_repo($dir);
+	is(StageLink::Branch::heir($repo, $_), '', 'neither of them') for grep { $_->{what} eq 'begun' } StageLink::Branch::notes($repo);
 };
 
 subtest 'up to the size that was agreed' => sub {

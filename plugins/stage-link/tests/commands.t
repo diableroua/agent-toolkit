@@ -66,6 +66,7 @@ subtest 'gh pr merge' => sub {
 	pull_request($tip, 'cart', 'main');
 	like(asked($dir, $_), qr/cart \(pull request\) goes into main without these stages: design, plan, review\./, $_)
 		for 'gh pr merge', 'gh pr merge 7 --squash', 'gh pr merge --subject "Bring it" 7', 'gh pr merge -R owner/name 7';
+	unlike(read_file("$HOME/gh.log"), qr/Bring it/, 'the words of a subject are no pull request');
 	like(read_file("$HOME/gh.log"), qr/^pr view 7 --repo owner\/name --json/m, 'the repository is handed on');
 	like(asked($dir, 'gh pr merge $PR'), $unread, 'a pull request in a variable');
 	is(asked($dir, $_), '', "silent: $_") for 'gh pr merge --help', 'gh pr merge 7 --disable-auto', 'gh pr view 7', 'gh pr create --title "gh pr merge"';

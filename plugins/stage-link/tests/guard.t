@@ -43,6 +43,9 @@ subtest 'what counts as done' => sub {
 	told($dir, 'evidence-tests:prove');
 	reviewed($dir, 'failed', 'main', 'cart', 'evidence-tests/results.tsv');
 	like(asked($dir, $merge), qr/stages: proof \(its last result: failed\)\. /, 'the last one failed: neither the passed one before nor that it was begun counts');
+	reviewed($dir, 'passed', 'main', 'cart~', 'evidence-tests/results.tsv');
+	reviewed($dir, 'failed', 'main', 'cart', 'evidence-tests/results.tsv');
+	like(asked($dir, $merge), qr/proof \(its last result: failed\)/, 'nor does a passed one of an earlier commit');
 	unlink "$dir/.git/evidence-tests/results.tsv";
 	is(asked($dir, $merge), '', 'that it was begun is enough while it keeps no results');
 
@@ -141,6 +144,7 @@ subtest 'a merge counts when it has happened' => sub {
 		like(asked($dir, $push), qr/cart goes into main without/, "$push, " . ($_ ? 'once more after a no' : 'at first')) for 0, 1;
 	}
 	is(asked($dir, 'git push origin cart'), '', 'a branch pushed as itself');
+	is(note($dir), '', 'a push leaves nothing in the record, as nobody knows yet whether it happens');
 	git($dir, 'checkout', '-q', 'main');
 	like(asked($dir, 'git merge --no-ff --no-edit cart'), qr/cart goes into main/, 'a merge');
 	like(asked($dir, 'git push origin cart:main'), qr/cart goes into main/, 'after a no to it, the push asks');
@@ -149,6 +153,8 @@ subtest 'a merge counts when it has happened' => sub {
 	unlike(note($dir), qr/\tmerge\t/, 'nor one that ended without a commit in main');
 	git($dir, 'reset', '-q', '--hard', 'cart');
 	like(asked($dir, 'git push'), qr/commits made on main are pushed without these stages: design, plan, review/, 'a branch brought in by reset is asked about at the push');
+	guard($dir, 'git merge x', tool_use_id => 'another', hook_event_name => 'PostToolUse');
+	like(asked($dir, 'git push'), qr/commits made on main/, 'also after another merge went through');
 	git($dir, 'reset', '-q', '--hard', 'origin/main');
 	git($dir, 'cherry-pick', 'cart');
 	like(asked($dir, 'git push'), qr/commits made on main/, 'so is a cherry-pick');
@@ -197,7 +203,7 @@ subtest 'a stage is left out by the user' => sub {
 	is($answer->{permissionDecisionReason}, 'stage-link: leave out the stage plan of typo, as long as it has at most 80 changed lines? The reason given: one obvious task', 'with the size and the reason');
 	is(guard($dir, $_)->{permissionDecision}, 'ask', "hidden: $_")
 		for "cd x; $script status; $script leave-out plan 9 'why'", "bash -c \"perl $PLUGIN/scripts/stage.pl leave-out plan 9 why\"", "$script \$DO plan 9 why";
-	like(asked($dir, "$script leave-out $_"), qr/^deny: stage-link: it is `/, "refused: $_") for 'plan "no size"', 'plan 80';
+	like(asked($dir, "$script leave-out $_"), qr/^deny: stage-link: it is `/, "refused: $_") for 'plan "no size"', 'plan small "why"', 'plan 80';
 	commit_file($dir, 'price.js', "export const price = 2;\n");
 	is(guard($dir, "$script leave-out $_ 9 'small'")->{permissionDecision}, 'deny', "no question about $_, which a small change does not need") for qw(plan proof);
 	is(guard($dir, "$script leave-out review 9 'small'")->{permissionDecision}, 'ask', 'but about the review');

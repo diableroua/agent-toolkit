@@ -74,14 +74,14 @@ To see where a branch stands: `perl scripts/stage.pl status` in its folder.
 
 ## Cost
 
-Measured in trials with Sonnet, in small invented projects:
+Measured with Sonnet, in small invented projects:
 
 - **Text:** about 1,300 tokens for a change that goes through all stages, estimated from the length of the texts: 250 at the start of a session, 80 to 450 at the start of a stage. In a project without the process: none.
 - **Work:** the stages cost far more than this plugin. A feature with design, plan, build, proof and review cost about $1, a small change with its review about $0.30, a typo $0.05. A larger model and a larger project cost more.
-- **Time of the hooks**, on a busy Windows computer where starting Perl alone takes 0.08 s: about 0.15 s for each start of an agent and each command that uses git, gh, perl or rm (one with variables can start four at once, as Claude Code cannot tell what it runs), 0.6 s at the start of a session, about 1 s at the start of a stage and before a merge, 0.2 s at the end of a turn and up to 1.5 s on a branch with open stages. Other commands start no hook.
+- **Time of the hooks**, on a Windows computer where starting Perl alone takes 0.04 s: 0.05 s for every shell command, 0.25 to 0.35 s for one that deletes, 0.3 to 0.5 s for a push of a branch, about 1.2 s before a merge and 0.3 s after it, 0.4 s at the start of a session, 0.6 s at the start of a stage, 0.1 s at the end of a turn and about 1 s on a branch with open stages. On a computer under full load two to three times as much.
 
 ## Requirements
 
 Perl 5.14 or later and git, as for [change-review](../change-review/README.md#requirements).
 
-`perl tests/run.pl` uses invented projects and takes about a minute, on Windows two to four. A test compares this file with the list, and another looks whether Superpowers still has the names that the list uses, if `SUPERPOWERS_DIR` names a copy of it. Run it before the pin is moved.
+`perl tests/run.pl` uses invented projects and takes a few seconds on Linux and three to five minutes on Windows. A test compares this file with the list, one compares the copied parser with that of change-review, and another looks whether Superpowers still has the names that the list uses, if `SUPERPOWERS_DIR` names a copy of it. Run it before the pin is moved.
