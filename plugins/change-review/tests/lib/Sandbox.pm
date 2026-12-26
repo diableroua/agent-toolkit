@@ -68,10 +68,11 @@ sub commit_file {
 
 # A repository with one commit on main that is also on its remote.
 sub repo {
+	my ($name) = @_;
 	my $tmp = File::Temp->newdir;
 	push @keep, $tmp;
 	# As Claude Code writes it: C:/... on Windows, not /tmp/...
-	my $dir = ChangeReview::Git::native(abs_path("$tmp")) . '/shop';
+	my $dir = ChangeReview::Git::native(abs_path("$tmp")) . '/' . ($name // 'shop');
 	make_path($dir);
 	git($dir, 'init', '-q');
 	git($tmp, 'init', '-q', '--bare', 'remote.git');
@@ -125,6 +126,8 @@ sub user_says {
 
 sub transcript {
 	my ($dir, $session, @records) = @_;
+	# One dash for a letter, however many bytes it has.
+	utf8::decode($dir);
 	(my $slug = $dir) =~ s/[^A-Za-z0-9]/-/g;
 	my $json = JSON::PP->new->utf8->canonical;
 	my $file = "$ENV{CLAUDE_CONFIG_DIR}/projects/$slug/$session.jsonl";
