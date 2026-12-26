@@ -1,0 +1,72 @@
+# evidence-tests
+
+Tests that prove something. Each test is tied to a rule that your project states, gives the same result every time, takes its expected value from the rule and not from the code, and is shown to fail when that rule is broken. For any project and language whose tests run from a command line.
+
+```text
+/evidence-tests:prove                      tests for the uncommitted changes, or for the current branch
+/evidence-tests:prove A..B                 for a commit range
+/evidence-tests:prove audit src/pricing    judges the tests that are there and changes nothing
+/evidence-tests:prove audit src/pricing --fix
+```
+
+An agent with a clean context does the work, so it goes by the rules and not by what the author of the code meant. It lists the rules first, finds the tests for each, breaks the code on purpose and gives a verdict:
+
+| Verdict | Meaning |
+| :- | :- |
+| proven | an independent expected value, deterministic, and seen to fail when the rule was broken |
+| weak | survives a wrong version of the code, repeats the code, or checks only that something exists |
+| flaky risk | depends on the clock, order, a race, a fixed port or leftovers |
+| missing | no test |
+
+When a right test fails on the real code, it has found a bug: you get the input and the wrong result, and the code is not touched. It is not for raising coverage.
+
+## How it learns about your project
+
+There is no configuration file. The agent looks in CLAUDE.md, AGENTS.md, guides, the README, package scripts, CI and the present tests for: where the rules are stated, how to run all tests, one file and one test, what must never be touched, and where a map of rules and tests is kept. It says what it had to assume. If something was hard to find, it proposes a short section for CLAUDE.md, which is added only when you agree. It does not guess about databases, ports or production: it uses temporary ones, or asks.
+
+## How the code is broken safely
+
+`scripts/mutate.pl` replaces one piece of text, runs the tests with a time limit, and puts the file back. It works in your folder, because a copy would need installed dependencies and build caches of its own.
+
+- Before the first change it keeps the original outside the project, in the plugin's data folder. Afterwards it compares every byte. Git is never used for this, so uncommitted work is safe.
+- If you edit the same file meanwhile, your version stays, and it tells you where the original is.
+- If the run is interrupted, it puts the file back before it ends. If it is killed outright or the computer stops, the next run or the start of your next session does. By hand: `perl scripts/mutate.pl --data FOLDER --recover`, where `FOLDER` is the one in `~/.claude/plugins/data/` whose name begins with `evidence-tests`.
+- Tests that are red already, a mutant that does not build, a timeout, and a failure without the expected words do not count as killed.
+- One run at a time in a project.
+
+What it does not protect from: while a mutant is being tested, the file in your folder is wrong for some seconds. A development server or watcher picks it up, and so would a commit made in that moment. The time of the file changes. And the tests run with your rights, as when you run them yourself.
+
+Claude Code asks before each of these commands, because the script runs whatever command it is given. If you allow `Bash(perl *mutate.pl*)`, you allow any command inside it.
+
+## In an agent of your own
+
+The method is one skill, `evidence-tests:method`. An agent of your project can load it and add what only your project knows:
+
+```yaml
+---
+name: test-engineer
+description: ...
+skills:
+  - evidence-tests:method
+---
+```
+
+Tried with Claude Code 2.1.357: the skill is loaded when the agent runs as a subagent, not when it is the main session (`claude --agent`). Without the plugin the agent still starts, and nobody is told that the method is missing. So let the agent file say what to do then.
+
+## Cost
+
+Measured with Sonnet, four runs:
+
+| Task | Cost | Time |
+| :- | :- | :- |
+| Tests for one new function with four rules | $0.20 | 1.5 minutes |
+| Audit of a small Python project, 8 rules and 8 tests | $0.31 | 3 minutes |
+| Audit of one folder in a large TypeScript workspace, twice | $0.78 and $0.63 | 27 and 18 minutes |
+
+In the last one nearly all the time went into slow tests of other packages that ran for each surviving mutant. The method has since been told to spend at most five minutes on that.
+
+## Requirements
+
+Perl 5.14 or later, as for [change-review](../change-review/README.md#requirements), and on Windows Git Bash.
+
+`perl tests/run.pl` uses invented projects in a temporary folder and takes about a minute.

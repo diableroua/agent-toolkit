@@ -12,6 +12,11 @@
 			"name": "agent-retro",
 			"source": "./plugins/agent-retro",
 			"description": "Looks back at how you and your agents worked, from the session history on this computer: what it cost, what went wrong more than once, and at most three changes of prompts, guides or settings worth trying"
+		},
+		{
+			"name": "evidence-tests",
+			"source": "./plugins/evidence-tests",
+			"description": "Tests that prove something: each one is tied to a stated rule and shown to fail when that rule is broken. Writes them for a change, or audits the ones you have"
 		}
 	]
 }
