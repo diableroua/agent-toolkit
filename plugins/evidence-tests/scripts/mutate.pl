@@ -3,8 +3,11 @@
 # Breaks a file on purpose, one small change at a time, runs the tests on each
 # wrong version, and puts the file back byte for byte.
 #
-#   mutate.pl --data DIR --file FILE [--seconds 60] [--build COMMAND] -- COMMAND < MUTANTS
+#   mutate.pl --data DIR --file FILE [--seconds 60] [--build COMMAND] [--tests-ran] -- COMMAND < MUTANTS
 #   mutate.pl --data DIR --recover [--stop [all]] [--wait SECONDS] [--hook EVENT]
+#
+# --tests-ran is for a green run whose output is wrongly taken for one without
+# tests.
 #
 # --stop also ends the runs of this session that are still at work, and
 # --stop all those of every session.
@@ -21,7 +24,8 @@
 # What must always hold:
 # - Only replace() writes into a file of the project. It writes nothing unless
 #   it has just read there exactly what this script has read or written itself,
-#   and it has all the bytes to write.
+#   and it has all the bytes to write. Whatever else is there is somebody's
+#   work, also when it looks like a write that was cut short.
 # - Before the first write the original and the mutant are on the disk, outside
 #   the project, with a record of what belongs where.
 # - They are deleted, and success is reported, only after the file was read
@@ -44,21 +48,23 @@ use Time::HiRes qw(time sleep);
 
 my $umask = umask 077;
 
-my $USAGE = "Usage: mutate.pl --data DIR --file FILE [--seconds 60] [--build COMMAND] -- COMMAND < MUTANTS\n"
+my $USAGE = "Usage: mutate.pl --data DIR --file FILE [--seconds 60] [--build COMMAND] [--tests-ran] -- COMMAND < MUTANTS\n"
 	. "       mutate.pl --data DIR --recover [--stop [all]]\n";
 my $BUILD_AGAIN = ' Build again: what was built may still hold a mutant.';
 my $WINDOWS = $^O =~ /cygwin|msys/;
 
-# How compilers and loaders say that the code never ran.
+# How compilers and loaders say that the code never ran. Some test tools write
+# their failures like a compiler, and logs have times like 10:12.
 my $NOT_BUILT = qr/\b(?:[Ss]yntax[ ]?[Ee]rrors?|IndentationError|TabError|ImportError|ModuleNotFoundError|ERR_MODULE_NOT_FOUND)\b
 	|\berror[ ](?:TS|CS|FS|BC|C|LNK)\d+
-	|(?m:^\S[^\n]*?:\d+(?::\d+)?:[ ](?:fatal[ ])?error:(?![ ](?:-\[|\w+\.\w+[ ]:)))
+	|(?m:^(?:[A-Za-z]:)?[^:\n]*\.[A-Za-z]\w*:\d+(?::\d+)?:[ ](?:fatal[ ])?error:(?![ ](?:-\[|\w+\.\w+[ ]:|Failure\b|in[ ]")))
 	|\[(?:build|setup)[ ]failed\]|could[ ]not[ ]compile|[Cc]ompilation[ ](?:failed|error|aborted)|COMPILATION[ ]ERROR
 	|[Cc]annot[ ]find[ ](?:symbol|module|package)|undefined[ ]reference[ ]to|Transform[ ]failed|PARSE_ERROR/x;
 # How test tools say that they found no test, and that some did run.
-my $NO_TESTS = qr/\bno[ ]tests?[ ](?:to[ ]run|ran|found|files?|is[ ]available|matches|executed)|\b0[ ](?:passing|examples)\b|\bran[ ]0[ ]tests|\brunning[ ]0[ ]tests|\btests:?[ ]0\b|\btests[ ]run:[ ]0\b/xi;
-my $SOME_TESTS = qr/\b[1-9]\d*[ ](?:tests?|specs?|examples?|passed|passing|assertions?)\b|\b(?:tests|pass|passed|tests[ ]run):?[ ][1-9]
-	|^ok[ ]+\d+\b|^ok\s+\S+\s+(?:[\d.]+s|\(cached\))[ ]*$/xim;
+my $NO_TESTS = qr/\bno[ ]tests?[ ](?:to[ ]run|ran|found|were[ ]found|files?|is[ ]available|matches|executed)|\b0[ ](?:passing|examples)\b|\b(?:ran|running|executed)[ ]0[ ]tests
+	|(?<!failed[ ])(?<!failing[ ])(?<!skipped[ ])(?<!ignored[ ])\btests:?[ ]0\b|\btests[ ]run:[ ]0\b/xi;
+my $SOME_TESTS = qr/\b[1-9]\d*[ ](?:tests?|specs?|examples?|passed|passing|assertions?)\b|\b(?:tests|pass|passed|tests[ ]run):?[ ]+[1-9]
+	|^ok[ ]+\d+\b|^ok\s+\S+\s+(?:[\d.]+s|\(cached\))(?![^\n]*\[no[ ]tests)/xim;
 
 my %opt = (seconds => 60, wait => 5);
 my ($running, $path, $project, $job, @mutants, $original, $stopped);
@@ -71,7 +77,7 @@ sub main {
 	binmode $_ for \*STDIN, \*STDOUT;
 	STDOUT->autoflush(1);
 	Getopt::Long::Configure('no_auto_abbrev', 'no_ignore_case');
-	Getopt::Long::GetOptions(\%opt, 'data=s', 'file=s', 'seconds=i', 'build=s', 'recover', 'stop:s', 'hook=s', 'wait=f') or die $USAGE;
+	Getopt::Long::GetOptions(\%opt, 'data=s', 'file=s', 'seconds=i', 'build=s', 'tests-ran', 'recover', 'stop:s', 'hook=s', 'wait=f') or die $USAGE;
 	die $USAGE if !length($opt{data} // '');
 	$opt{data} =~ s{\\}{/}g if $WINDOWS;
 	$running = "$opt{data}/running";
@@ -118,7 +124,8 @@ sub run_all {
 	return stop() if $stopped;
 	return refuse('The tests are not green without a mutant (' . ($code eq 'timeout' ? "over $opt{seconds} s" : "exit $code") . ')', $output)
 		if $code ne '0';
-	return refuse('The command is green, but no test ran', $output) if $output =~ $NO_TESTS && $output !~ $SOME_TESTS;
+	return refuse('The command is green, but it looks as if no test ran. If some did, add --tests-ran', $output)
+		if !$opt{'tests-ran'} && $output =~ $NO_TESTS && $output !~ $SOME_TESTS;
 	$green = $output;
 	printf "Without a mutant: green in %.1f s\n%s", $seconds, shown($output, 5);
 
@@ -129,7 +136,7 @@ sub run_all {
 		my ($verdict, $about, $lines) = defined $text ? () : ('NOT APPLIED', ", $where", '');
 		if (!$verdict) {
 			record($text);
-			my ($put, $why) = replace($path, sub { $_[0] eq $original }, $text, 5);
+			my ($put, $why, $part) = replace($path, sub { $_[0] eq $original }, $text, 5);
 			if ($put eq 'other') {
 				forget($job);
 				print "\nStopped: someone else has changed $opt{file} meanwhile. That version stays.\n";
@@ -142,7 +149,7 @@ sub run_all {
 				$changed = 1;
 				my $error = $put eq 'broken' ? "The mutant could not be written: $why" : '';
 				if (!$error && !$stopped && !eval { ($verdict, $about, $lines) = judge($mutant); 1 }) { $error = $@ || 'unknown error' }
-				my $left = restore($path, $original, $text, $put eq 'broken');
+				my $left = restore($path, $original, $text, $part);
 				if ($left) {
 					print "\n", not_restored($path, $left, $job), "\n";
 					return 3;
@@ -326,12 +333,14 @@ sub whole {
 	return Cwd::abs_path($file);
 }
 
-sub project_of {
+sub project_of { return repository_of($_[0]) // Cwd::getcwd() }
+
+sub repository_of {
 	my ($dir) = @_;
 	for (; $dir ne dirname($dir); $dir = dirname($dir)) {
 		return $dir if -e "$dir/.git";
 	}
-	return Cwd::getcwd();
+	return undef;
 }
 
 # Names that differ only in case may mean the same file.
@@ -400,7 +409,8 @@ sub recover {
 	my ($job) = @_;
 	if (!-e "$job/record") { forget($job); return (1, '') }
 	my $is = record_of($job);
-	my $file = $is->{path} // return (0, 'NOT RESTORED: ' . native("$job/record") . ' cannot be read. It names a file that may still hold a mutant.');
+	my $file = $is->{path} // return (0, 'NOT RESTORED: ' . native("$job/record") . ' cannot be read. It names a file that may still hold a mutant: the copies beside it show which. '
+		. 'Put that file right, and then delete the folder ' . native($job) . '.');
 	my $now = read_file($file);
 	if (defined $now && md5_hex($now) eq $is->{original}) { forget($job); return (1, '') }
 	my %copy = map { $_ => read_file("$job/$_") } qw(original mutant);
@@ -412,10 +422,14 @@ sub recover {
 		. (length($is->{built} // '') ? $BUILD_AGAIN : ''));
 }
 
+# What to do about it is for a person: only they know which words are theirs.
 sub not_restored {
 	my ($file, $why, $job) = @_;
-	return 'NOT RESTORED: ' . native($file) . ", because $why. It may still hold a mutant: compare it with the original in "
-		. native($job) . '/original, put it right, and then delete that folder.';
+	my ($there, $copies) = map { native($_) } $file, $job;
+	return "NOT RESTORED: $there, because $why. It may still hold a mutant.\n"
+		. "  What the mutant and the edits changed: git diff --no-index \"$copies/original\" \"$there\"\n"
+		. "  What only the edits changed:           git diff --no-index \"$copies/mutant\" \"$there\"\n"
+		. "  Take the mutant out of the file and keep the edits. Then delete the folder $copies: until then no mutation run starts in this project.";
 }
 
 sub recover_all {
@@ -465,20 +479,33 @@ sub recover_all {
 }
 
 # Whether a run that is at work belongs to this session, and after the end of an
-# agent, to that agent: its history then names this script and the file.
+# agent, to that agent: it works in the same project, not in another worktree,
+# and its history names this script and the file.
 sub not_needed {
 	my ($run) = @_;
 	return 1 if $opt{stop} eq 'all';
 	my $session = $ENV{CLAUDE_CODE_SESSION_ID} // '';
-	return 0 if $session ne '' && ($run->{session} // '') ne $session;
+	# By hand there is no session. A hook that does not know its own stops nothing.
+	return !$opt{hook} if $session eq '';
+	return 0 if ($run->{session} // '') ne $session;
 	return 1 if ($opt{hook} // '') ne 'SubagentStop';
 	require JSON::PP;
 	my $call = eval { JSON::PP->new->utf8->decode(do { local $/; <STDIN> }) } or return 0;
-	my $file = $call->{agent_transcript_path} // return 0;
-	utf8::encode($file);
+	my ($file, $dir) = map { my $bytes = $_ // return 0; utf8::encode($bytes); $bytes } @$call{qw(agent_transcript_path cwd)};
+	return 0 if !works_in($dir, $run->{project} // '');
 	my $history = read_file($file) // return 0;
 	(my $given = $run->{given} // return 0) =~ s/([\\"])/\\$1/g;
 	return index($history, 'mutate.pl') >= 0 && index($history, $given) >= 0;
+}
+
+# Without git a project is the folder where the run was started.
+sub works_in {
+	my ($dir, $project) = @_;
+	$dir =~ s{\\}{/}g if $WINDOWS;
+	$dir = Cwd::abs_path($dir) // return 0;
+	my $home = repository_of($dir);
+	return folded($project) eq folded($home) if defined $home;
+	return index(folded($project) . '/', folded($dir) . '/') == 0;
 }
 
 # All of a file or undef, never a part.
@@ -497,51 +524,36 @@ sub read_all {
 	}
 }
 
+# Returns how many bytes are written: all of them, or fewer after an error.
 sub write_all {
 	my ($out, $text) = @_;
 	my $at = 0;
-	while ($at < length $text) { $at += syswrite($out, $text, length($text) - $at, $at) // return 0 }
-	return 1;
+	while ($at < length $text) { $at += syswrite($out, $text, length($text) - $at, $at) // last }
+	return $at;
 }
 
 sub keep {
 	my ($file, $text) = @_;
 	open my $out, '>:raw', $file or die "Cannot write $file: $!\n";
-	write_all($out, $text) or die "Cannot write $file: $!\n";
+	write_all($out, $text) == length $text or die "Cannot write $file: $!\n";
 	$out->sync;
 	close $out or die "Cannot write $file: $!\n";
 }
 
-# Puts the original in the place of the mutant. Returns why not, or ''.
+# Puts the original in the place of the mutant, or of the part that a write of
+# this process has left. Returns why not, or ''.
 sub restore {
-	my ($file, $original, $mutant, $broken) = @_;
+	my ($file, $original, $mutant, $part) = @_;
 	my $until = time + 5;
-	my ($put, $why) = ('', '');
+	my ($put, $why);
 	do {
-		# A write of this moment that broke off is ours for sure.
-		my $sure = $put eq 'broken' || $broken;
-		($put, $why) = replace($file, sub {
-			my ($now) = @_;
-			return $now eq $original || $now eq $mutant || half($now, $mutant, $original, $sure) || half($now, $original, $mutant, $sure);
-		}, $original, 2);
+		my $ours = $part;
+		($put, $why, $part) = replace($file, sub { $_[0] eq $original || $_[0] eq $mutant || defined $ours && $_[0] eq $ours }, $original, 2);
 	} while ($put eq 'broken' && time < $until);
 	return 'it is gone from its place, perhaps moved with the mutant in it' if !-e $file;
-	return 'someone else has changed it meanwhile' if $put eq 'other';
+	return 'it holds neither the original nor the mutant: someone has edited it, or a write was cut short. That stays as it is' if $put eq 'other';
 	return "it cannot be written: $why" if $put ne 'done';
 	return (read_file($file) // '') eq $original ? '' : 'it is not what was written';
-}
-
-# Whether a text is what a write of $new over $old leaves when it is cut short:
-# the beginning of the one and the rest of the other. Unless it is sure that a
-# write was cut short, a text that someone may have made by adding or removing
-# something at the end does not count.
-sub half {
-	my ($now, $new, $old, $sure) = @_;
-	my $most = length $now < length $new ? length $now : length $new;
-	my $same = substr($now, 0, $most) ^ substr($new, 0, $most);
-	my $at = $same =~ /[^\0]/ ? $-[0] : $most;
-	my $rest = $at < length $old ? substr $old, $at : '';
-	return substr($now, $at) eq $rest && ($sure || $rest =~ /\S/);
 }
 
 # The only way into a file of the project. Writes $new if $ours says yes to what
@@ -549,7 +561,7 @@ sub half {
 #   done    it is written and on the disk
 #   other   nothing was written, because the file holds something else
 #   none    nothing was written, because it could not be opened or read, and why
-#   broken  it was written in part, and why
+#   broken  it was written in part, why, and what is there now
 # It writes into the same file, so that rights, links and watchers stay.
 # Compilers and Python tell versions of a file apart by its time, some in whole
 # seconds: two versions never get the same one. That needs a wait, and so the
@@ -566,8 +578,10 @@ sub replace {
 				return ('other', '') if !$ours->($now);
 				return ('done', '') if $now eq $new;
 				sysseek $out, 0, 0 or return ('none', "$!");
-				return ('done', '') if write_all($out, $new) && truncate($out, length $new) && $out->sync && close $out;
-				return ('broken', "$!");
+				my $count = write_all($out, $new);
+				return ('broken', "$!", substr($new, 0, $count) . (length $now > $count ? substr $now, $count : '')) if $count < length $new || !truncate $out, $count;
+				return ('done', '') if $out->sync && close $out;
+				return ('broken', "$!", $new);
 			}
 		}
 		# On Windows another program may hold it for a moment.

@@ -1,5 +1,7 @@
 use strict;
 use warnings;
+use Cwd ();
+use File::Path qw(make_path);
 use FindBin ();
 use lib "$FindBin::Bin/lib";
 use Test::More;
@@ -32,8 +34,9 @@ subtest 'a command that hangs' => sub {
 
 # Starts a run whose tests hang on the mutant, and waits until it is there.
 sub hanging {
-	my ($dir) = @_;
-	write_file("$dir/wait.pl", "$CHECK" =~ s/exit.*//sr . "sleep 20 if !allowed(10); exit 0;\n");
+	my ($dir, $seconds) = @_;
+	$seconds //= 20;
+	write_file("$dir/wait.pl", "$CHECK" =~ s/exit.*//sr . "sleep $seconds if !allowed(10); exit 0;\n");
 	my $pid = start($dir, mutant('<= 10', '< 10'), '--file', 'limit.pl', '--', $^X, 'wait.pl');
 	ok(wait_for(sub { read_file("$dir/limit.pl") =~ /< 10/ }), 'the mutant is in the file');
 	sleep 0.3;
@@ -96,22 +99,44 @@ subtest 'stopped by a request' => sub {
 	# they often go on, so a run also has to hear that nobody needs it.
 	my $history = "$top/agent history.jsonl";
 	require JSON::PP;
-	my $input = JSON::PP->new->utf8->encode({ agent_transcript_path => $history });
 	local $ENV{CLAUDE_CODE_SESSION_ID} = 'one';
 	my $dir = project();
-	my $pid = hanging($dir);
+	my $from = sub {
+		my $cwd = $_[0];
+		# Claude Code gives it as Windows writes it.
+		chomp($cwd = `cygpath -w '$cwd'`) if $WINDOWS;
+		utf8::decode($cwd);
+		return JSON::PP->new->utf8->encode({ agent_transcript_path => $history, cwd => $cwd });
+	};
+	my $input = $from->($dir);
+	my $pid = hanging($dir, 60);
 	my $still = sub { is(read_file("$dir/limit.pl") =~ /< 10/ ? 'at work' : 'ended', 'at work', $_[0]) };
 	my ($out) = run($top, '', '--recover');
 	like($out, qr/^A mutation run is still at work on .*limit\.pl\./, 'without --stop it is only named');
 	{
 		local $ENV{CLAUDE_CODE_SESSION_ID} = 'two';
-		run($top, '', '--recover', '--stop', '--wait', 0.5);
+		run($top, '', '--recover', '--stop', '--wait', 0.2);
 		$still->('another session does not stop it');
 	}
 	write_file($history, 'perl mutate.pl --file other.pl');
-	is((run($top, $input, '--recover', '--stop', '--hook', 'SubagentStop', '--wait', 0.5))[0], '', 'the end of an agent that works on something else');
+	is((run($top, $input, '--recover', '--stop', '--hook', 'SubagentStop', '--wait', 0.2))[0], '', 'the end of an agent that works on something else');
 	$still->('does not stop it either');
 	write_file($history, 'perl mutate.pl --file limit.pl');
+	# Another worktree is a project of its own, also when it lies in this one.
+	make_path("$dir/worktrees/two");
+	write_file("$dir/worktrees/two/.git", 'gitdir: elsewhere');
+	run($top, $from->($_), '--recover', '--stop', '--hook', 'SubagentStop', '--wait', 0.2) for project(), "$dir/worktrees/two";
+	$still->('nor does an agent that has a file of the same name in another worktree');
+	run($top, '{}', '--recover', '--stop', '--hook', 'SubagentStop', '--wait', 0.2);
+	$still->('nor one of which nothing is known');
+	{
+		local $ENV{CLAUDE_CODE_SESSION_ID};
+		delete $ENV{CLAUDE_CODE_SESSION_ID};
+		run($top, $input, '--recover', '--stop', '--hook', $_, '--wait', 0.2) for 'Interrupt', 'SubagentStop', 'SessionEnd';
+		$still->('a hook that does not know its session stops nothing');
+	}
+	mkdir "$dir/lib";
+	$input = $from->("$dir/lib");
 	($out) = run($top, $input, '--recover', '--stop', '--hook', 'SubagentStop');
 	my $said = JSON::PP->new->utf8->decode($out);
 	like($said->{systemMessage}, qr/Stopped the mutation run on .*limit\.pl, for which nobody waited/, 'the end of its own agent does, and the user is told');
@@ -134,6 +159,21 @@ subtest 'stopped by a request' => sub {
 	run($top, '', '--recover', '--stop', 'all');
 	is(read_file("$dir/limit.pl"), $LIMIT, '--stop all does not ask whose it is');
 	waitpid $pid, 0;
+
+	delete $ENV{CLAUDE_CODE_SESSION_ID};
+	$dir = project();
+	$pid = hanging($dir);
+	run($top, '', '--recover', '--stop');
+	is(read_file("$dir/limit.pl"), $LIMIT, 'nor does --stop by hand, outside of any session');
+	waitpid $pid, 0;
+
+	# Without git the project is the folder of the call.
+	require $SCRIPT;
+	$dir = Cwd::abs_path(project());
+	rmdir "$dir/.git";
+	mkdir "$dir/lib";
+	ok(main::works_in($dir, $dir) && main::works_in($dir, "$dir/lib"), 'without git an agent works in its folder and below');
+	ok(!main::works_in("$dir/lib", $dir) && !main::works_in($dir, "$dir two"), 'and nowhere else');
 };
 
 subtest 'the hooks' => sub {

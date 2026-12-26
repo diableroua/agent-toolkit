@@ -142,16 +142,22 @@ subtest 'tests that crash' => sub {
 subtest 'no test ran' => sub {
 	my @none = ("Ran 0 tests in 0.000s\n\nOK", "No test files found, exiting with code 0", "ok  \texample.com/a\t0.002s [no tests to run]",
 		"?   \texample.com/a\t[no test files]", "\xe2\x84\xb9 tests 0\n\xe2\x84\xb9 pass 0", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed", '  0 passing (1ms)',
-		'No tests found, exiting with code 0', '0 examples, 0 failures', 'Tests run: 0, Failures: 0', 'No test matches the given testcase filter');
-	my @some = ("running 0 tests\ntest result: ok. 0 passed\nrunning 2 tests\ntest result: ok. 2 passed", "ok  \ta\t0.002s [no tests to run]\nok  \tb\t0.004s", 'silent');
+		'No tests found, exiting with code 0', '0 examples, 0 failures', 'Tests run: 0, Failures: 0', 'No test matches the given testcase filter',
+		"Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds", 'No tests were found!!!');
+	my @some = ("running 0 tests\ntest result: ok. 0 passed\nrunning 2 tests\ntest result: ok. 2 passed", "ok  \ta\t0.002s [no tests to run]\nok  \tb\t0.004s", 'silent',
+		"No test is available in b.dll.\nTest Run Successful.\nTotal tests: 12\n     Passed:    12", "No test is available in b.dll.\n     Passed:    12",
+		"?   \ta\t[no test files]\nok  \tb\t0.1s\tcoverage: 81.0% of statements", "all is well\nfailed tests: 0");
 	for my $words (@none, @some) {
 		my $dir = project();
 		write_file("$dir/words", "$words\n");
 		my ($out, $code) = mutate($dir, mutant('<= 10', '< 10'), '--', 'cat words');
 		my $name = (split /\n/, $words)[0];
-		if (grep { $_ eq $words } @none) { ok($code == 1 && $out =~ /no test ran\. Nothing was changed/, "refused: $name") }
+		if (grep { $_ eq $words } @none) { ok($code == 1 && $out =~ /no test ran\. If some did, add --tests-ran\. Nothing was changed/, "refused: $name") }
 		else { like($out, qr/SURVIVED/, "accepted: $name") }
 	}
+	my $dir = project();
+	my ($out) = mutate($dir, mutant('<= 10', '< 10'), '--tests-ran', '--', 'echo "no tests found, or so it seems"');
+	like($out, qr/SURVIVED/, 'whoever knows better can say so');
 };
 
 subtest 'the build' => sub {
@@ -189,10 +195,12 @@ subtest 'signs of a failed build' => sub {
 		"FAIL\texample.com/a [build failed]", "FAIL\texample.com/a [setup failed]", './a.go:3:2: syntax error: unexpected newline',
 		'error: could not compile `a` (lib test) due to 1 previous error',
 		"main.c:3:5: error: expected ';' before 'return'", "main.c:1:10: fatal error: no.h: No such file or directory", "main.c:(.text+0x5): undefined reference to `f'",
-		"src/A.java:3: error: ';' expected", '[ERROR] COMPILATION ERROR :', 'error: cannot find symbol', 'Execution failed: Compilation failed; see the compiler error output for details.';
+		"src/A.java:3: error: ';' expected", "C:\\a b\\A.java:3: error: ';' expected", '[ERROR] COMPILATION ERROR :', 'error: cannot find symbol', 'Execution failed: Compilation failed; see the compiler error output for details.';
 	unlike($_, $signs, "no sign: $_") for
 		'AssertionError: 0 != 500', "a.go:12: got 3, want 4", '/a/LimitTests.swift:12: error: -[LimitTests testLimit] : XCTAssertEqual failed',
-		'/a/LimitTests.swift:12: error: LimitTests.testLimit : XCTAssertEqual failed', 'Error: expected 3 to be 4', 'a.cpp:12: Failure', 'thread panicked at src/lib.rs:9:5:';
+		'/a/LimitTests.swift:12: error: LimitTests.testLimit : XCTAssertEqual failed', 'Error: expected 3 to be 4', 'a.cpp:12: Failure',
+		'2026-01-02 10:11:12: error: refused', '10:11:12: error: refused', '[10:11:12:120]: error: refused', '[   LINE   ] --- t.c:45: error: Failure!',
+		't.cpp:12: error: Failure in TEST(Limit, Tenth)', 't.cpp:12: error: in "limit/tenth": check allowed(10) has failed', 'thread panicked at src/lib.rs:9:5:';
 };
 
 done_testing;

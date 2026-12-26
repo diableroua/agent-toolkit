@@ -1,6 +1,7 @@
 use strict;
 use warnings;
 use Cwd ();
+use Digest::MD5 ();
 use File::Path qw(make_path remove_tree);
 use FindBin ();
 use lib "$FindBin::Bin/lib";
@@ -17,9 +18,9 @@ subtest 'an edit of the user meanwhile' => sub {
 	write_file("$dir/check.pl", "$CHECK" =~ s/exit.*//sr . "if (!allowed(10)) { $change exit 1 } exit 0;\n");
 	my ($out, $code) = mutate($dir, mutant('<= 10', '< 10') . mutant('<= 10', '< 9'));
 	is($code, 3, 'the run ends as failed');
-	like($out, qr/^NOT RESTORED: .*limit\.pl, because someone else has changed it/m, 'and says so');
+	like($out, qr/^NOT RESTORED: .*limit\.pl, because it holds neither the original nor the mutant/m, 'and says so');
 	is(read_file("$dir/limit.pl"), 'mine', 'the edit is not overwritten');
-	my ($folder) = $out =~ m{original in (.*)/original};
+	my ($folder) = $out =~ m{Then delete the folder (.*): until};
 	is(read_file("$folder/original"), $LIMIT, 'the original is where the message says');
 	($out, $code) = mutate($dir, mutant('mine', 'yours'));
 	is($code, 3, 'nothing else is mutated before that is settled');
@@ -149,35 +150,159 @@ subtest 'the record' => sub {
 	unlink glob "'$folder'/*";
 };
 
+# Mutants and edits that together leave a text which looks like a write that was
+# cut short, because the one takes away as much as the other adds.
+my @ALIKE = (
+	['<= 10', '< 10', 'PRICE = 1000', 'PRICE = 100'],
+	['return $count <= 10', 'return $count<9', 'return not 0', 'return 0'],
+	['<= 10', '<= 100', 'PRICE = 1000', 'PRICE = 10000'],
+);
+sub alike {
+	my ($from, $to, $theirs, $mine) = @{$_[0]};
+	my $text = $LIMIT =~ s/1;\n\z/our \$PRICE = 1000;\nsub sold { return not 0 }\n1;\n/r;
+	# Both directions of the edit, and by the caller of the mutant.
+	return ([$text, $from, $to, $theirs, $mine], [$text =~ s/\Q$theirs\E/$mine/r, $from, $to, $mine, $theirs],
+		[$text =~ s/\Q$from\E/$to/r, $to, $from, $theirs, $mine], [$text =~ s/\Q$from\E/$to/r =~ s/\Q$theirs\E/$mine/r, $to, $from, $mine, $theirs]);
+}
+
+subtest 'an edit that looks like a write cut short' => sub {
+	my @cases = map { alike($_) } @ALIKE;
+	while (my @some = splice @cases, 0, 3) {
+		my @runs;
+		for my $case (@some) {
+			my ($text, $old, $new, $theirs, $mine) = @$case;
+			my $edited = $text =~ s/\Q$old\E/$new/r =~ s/\Q$theirs\E/$mine/r;
+			my $dir = project($text);
+			write_file("$dir/before", $text);
+			write_file("$dir/mine", $edited);
+			my $pid = start($dir, mutant($old, $new), '--file', 'limit.pl', '--', 'cmp -s limit.pl before || cat mine >limit.pl');
+			push @runs, [$pid, $dir, $edited, "$old -> $new, $theirs -> $mine"];
+		}
+		for (@runs) {
+			my ($pid, $dir, $edited, $name) = @$_;
+			waitpid $pid, 0;
+			my ($code, $out) = ($? >> 8, read_file("$dir/said"));
+			is(read_file("$dir/limit.pl"), $edited, "$name: the edit stays");
+			ok($code == 3 && $out =~ /^NOT RESTORED: /m && $out !~ /byte for byte/, 'and nobody calls the file restored');
+		}
+	}
+	unlink glob "'$data/running'/*/*";
+	my ($case) = (alike($ALIKE[0]))[1];
+	my ($text, $old, $new, $theirs, $mine) = @$case;
+	my ($dir, $job) = killed($text, $new);
+	my $edited = read_file("$dir/limit.pl") =~ s/\Q$theirs\E/$mine/r;
+	write_file("$dir/limit.pl", $edited);
+	my ($out, $code) = run($dir, '', '--recover');
+	is(read_file("$dir/limit.pl"), $edited, 'after a killed run: the edit stays');
+	like($out, qr/^NOT RESTORED: .*someone has edited it, or a write was cut short/, 'and is told');
+	like($out, qr/git diff --no-index "$_" ".*limit\.pl"\n/, 'with a way to compare') for map { ".*/$_" } 'original', 'mutant';
+	ok(-e "$job/original" && -e "$job/mutant", 'both copies are there');
+
+	# The way out that the message names.
+	($out, $code) = mutate($dir, mutant($mine, 'x'));
+	is($code, 3, 'no run starts before that is settled');
+	my ($folder) = $out =~ /Then delete the folder (.*): until/;
+	remove_tree($folder);
+	write_file("$dir/limit.pl", $edited = $edited =~ s/\Q$new\E/$old/r);
+	($out, $code) = mutate($dir, mutant($old, $new, 'BROKEN'));
+	like($out, qr/KILLED/, 'after deleting the folder it does');
+	is(read_file("$dir/limit.pl"), $edited, 'and the edit is still there');
+};
+
+subtest 'any small edit' => sub {
+	require $SCRIPT;
+	no warnings qw(redefine once);
+	local *main::native = sub { $_[0] };
+	my ($seed, $cases) = ($ENV{SEED} // 20, $ENV{CASES} // 1200);
+	srand $seed;
+	my $dir = project();
+	my $file = Cwd::abs_path("$dir/limit.pl");
+	my $job = "$data/running/" . 'a' x 32;
+	make_path($job);
+	my @pieces = ('a', 'a', '0', '0', '1', ' ', "\n", "\r\n", 'ab', '100', "}\n", "\t", "return 0;\n");
+	my $some = sub { join '', map { $pieces[rand @pieces] } 1 .. 1 + rand $_[0] };
+	my $change = sub {
+		my ($text) = @_;
+		my $at = int rand length $text;
+		my $length = 1 + int rand 20;
+		my $there = substr $text, $at, $length;
+		my $how = int rand 4;
+		substr($text, $at, $how == 0 || $how == 3 ? $length : 0) = $how == 0 ? '' : $how == 1 ? $there : substr $some->(20), 0, $length;
+		return $text;
+	};
+	my (%count, @wrong);
+	for my $number (1 .. $cases) {
+		my $original = $some->(60) . $some->(5);
+		my $mutant = $change->($original);
+		redo if $mutant eq $original;
+		# What this process has left there itself: the mutant, or a part of a write.
+		my $part = $number % 3 ? undef : substr($mutant, 0, 1 + rand length $mutant) =~ s/\z//r;
+		$part .= length $original > length $part ? substr $original, length $part : '' if defined $part;
+		my $left = $part // $mutant;
+		my $now = $number % 10 ? $change->($left) : $left;
+		my $ours = $now eq $left || $now eq $mutant || $now eq $original;
+		write_file($file, $now);
+		utime 1, 1, $file;
+		my $well;
+		if ($number % 3 == 1) {
+			write_file("$job/original", $original);
+			write_file("$job/mutant", $mutant);
+			write_file("$job/record", main::fields(path => $file, project => $dir, original => Digest::MD5::md5_hex($original), mutant => Digest::MD5::md5_hex($mutant)));
+			($well) = main::recover($job);
+		}
+		else { $well = main::restore($file, $original, $mutant, $part) eq '' }
+		my $is = read_file($file);
+		$count{$ours ? 'ours' : 'edited'}++;
+		push @wrong, $number if $ours ? !$well || $is ne $original : $well || $is ne $now;
+	}
+	is_deeply(\@wrong, [], "seed $seed: no edit is lost or called restored, and without one the original comes back");
+	cmp_ok($count{$_}, '>', $cases / 20, "$_: $count{$_} cases") for 'ours', 'edited';
+	remove_tree($job);
+};
+
 subtest 'a write that was cut short' => sub {
+	# After a crash nobody knows whose text a mix of both versions is.
 	my $long = join '', map { "# line $_\n" } 1 .. 2000;
-	for my $new ('< 10', '<= 100 + 23') {
-		my ($dir, $job) = killed("$LIMIT$long", $new);
-		my $mutant = read_file("$dir/limit.pl");
-		my $original = "$LIMIT$long";
-		write_file("$dir/limit.pl", substr($mutant, 0, 4096) . substr $original, 4096);
-		run($dir, '', '--recover');
-		is(read_file("$dir/limit.pl"), $original, "$new: the mutant was half in");
-		($dir, $job) = killed("$LIMIT$long", $new);
-		write_file("$dir/limit.pl", substr($original, 0, 4096) . substr $mutant, 4096);
-		run($dir, '', '--recover');
-		is(read_file("$dir/limit.pl"), $original, "$new: the original was half in");
+	my ($dir, $job) = killed("$LIMIT$long", '<= 100 + 23');
+	my $mix = substr(read_file("$dir/limit.pl"), 0, 4096) . substr "$LIMIT$long", 4096;
+	write_file("$dir/limit.pl", $mix);
+	my ($out, $code) = run($dir, '', '--recover');
+	ok($code == 3 && $out =~ /^NOT RESTORED/ && read_file("$dir/limit.pl") eq $mix, 'after a crash it is told and left as it is');
+	remove_tree($job);
+
+	# A run whose writes into the project break off after so many bytes, as on a
+	# full disk: the first of them, or the first two.
+	write_file("$top/short.pl", <<'END');
+my ($script, $times, $edit) = splice @ARGV, 0, 3;
+require $script;
+my $whole = \&main::write_all;
+no warnings;
+*main::write_all = sub {
+	my ($out, $text) = @_;
+	return $whole->(@_) if (caller 1)[3] ne 'main::replace' || $times-- <= 0;
+	my $count = $whole->($out, substr $text, 0, 50);
+	if ($edit) { open my $mine, '>>', 'limit.pl'; print $mine "# mine\n" }
+	$! = 28;
+	return $count;
+};
+exit main::main();
+END
+	for my $case ([1, 0], [2, 0], [1, 1]) {
+		my ($times, $edit) = @$case;
+		$dir = project($long);
+		write_file("$dir/input", mutant("# line 1\n# line 2\n", "# another line\n"));
+		system 'sh', '-c', 'cd "$1" && shift && "$@" --file limit.pl -- true <input >said 2>&1', 'sh', $dir, $^X, "$top/short.pl", $SCRIPT, $times, $edit, '--data', $data;
+		$code = $? >> 8;
+		my $said = read_file("$dir/said");
+		if ($edit) {
+			like(read_file("$dir/limit.pl"), qr/# mine\n\z/, 'an edit after a write that broke off stays');
+			ok($code == 3 && $said =~ /^NOT RESTORED/m, 'and is told');
+			next;
+		}
+		is(read_file("$dir/limit.pl"), $long, "$times broken off: the run knows what it has left there, and puts the original back");
+		like($said, qr/^Stopped: The mutant could not be written.*\nlimit\.pl is byte for byte/m, 'and says so');
 	}
-	# These look alike, but someone may have made them.
-	my %edit = ('a line less at the end' => sub { $_[0] =~ s/1;\n\z//r }, 'no final newline' => sub { $_[0] =~ s/\n\z//r }, 'nothing' => sub { '' });
-	for my $name (sort keys %edit) {
-		my ($dir, $job) = killed(undef, '<= 10000');
-		my $mine = $edit{$name}->(read_file("$dir/limit.pl"));
-		write_file("$dir/limit.pl", $mine);
-		my ($out, $code) = run($dir, '', '--recover');
-		ok($code == 3 && read_file("$dir/limit.pl") eq $mine, "$name: is left as it is");
-		unlink glob "'$job'/*";
-	}
-	my ($dir, $job) = killed(undef, '<= 10000');
-	write_file("$dir/limit.pl", "$LIMIT\n");
-	run($dir, '', '--recover');
-	is(read_file("$dir/limit.pl"), "$LIMIT\n", 'the original with a line more: is left as it is');
-	unlink glob "'$job'/*";
+	unlink glob "'$data/running'/*/*";
 };
 
 subtest 'success is only told of what was read again' => sub {
