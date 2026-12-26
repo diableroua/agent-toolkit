@@ -330,10 +330,19 @@ sub whole {
 	my ($file) = @_;
 	$file =~ s{\\}{/}g if $WINDOWS;
 	die "There is no file $file\n" if !-f $file;
-	return Cwd::abs_path($file);
+	return real($file);
 }
 
-sub project_of { return repository_of($_[0]) // Cwd::getcwd() }
+# The one name of a file or folder. In Git Bash the same place can be /tmp/a and
+# /c/Users/me/AppData/Local/Temp/a; the way through the name that Windows has
+# leads to one of them.
+sub real {
+	my ($path) = @_;
+	$path = native(Cwd::abs_path($path) // return undef) if $WINDOWS;
+	return Cwd::abs_path($path);
+}
+
+sub project_of { return repository_of($_[0]) // real(Cwd::getcwd()) }
 
 sub repository_of {
 	my ($dir) = @_;
@@ -434,7 +443,7 @@ sub not_restored {
 
 sub recover_all {
 	my (@said, $failed);
-	my $here = folded(project_of(Cwd::getcwd()));
+	my $here = folded(project_of(real(Cwd::getcwd())));
 	for my $job (grep { -e "$_/record" || -e "$_/run" } jobs()) {
 		my $lock = locked("$job/lock", 0);
 		my $run = record_of($job, 'run');
@@ -502,7 +511,7 @@ sub not_needed {
 sub works_in {
 	my ($dir, $project) = @_;
 	$dir =~ s{\\}{/}g if $WINDOWS;
-	$dir = Cwd::abs_path($dir) // return 0;
+	$dir = real($dir) // return 0;
 	my $home = repository_of($dir);
 	return folded($project) eq folded($home) if defined $home;
 	return index(folded($project) . '/', folded($dir) . '/') == 0;

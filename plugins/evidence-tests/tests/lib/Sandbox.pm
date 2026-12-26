@@ -11,7 +11,7 @@ use File::Path qw(make_path);
 use File::Temp ();
 use Time::HiRes qw(time sleep);
 
-our @EXPORT = qw(write_file read_file project mutant start run mutate wait_for leftovers $WINDOWS $SCRIPT $LIMIT $CHECK $top $data);
+our @EXPORT = qw(write_file read_file project mutant start run mutate wait_for leftovers other_name $WINDOWS $SCRIPT $LIMIT $CHECK $top $data);
 
 our $WINDOWS = $^O =~ /cygwin|msys/;
 our $SCRIPT = Cwd::abs_path(dirname(__FILE__) . '/../../scripts/mutate.pl');
@@ -79,6 +79,16 @@ sub wait_for {
 	my ($true) = @_;
 	for (1 .. 300) { return 1 if $true->(); sleep 0.05 }
 	return 0;
+}
+
+# The folder for temporary files has two names in Git Bash. Elsewhere this gives
+# the name it gets.
+sub other_name {
+	my ($dir) = @_;
+	return $dir if !$WINDOWS;
+	chomp(my $name = `cygpath -m '$dir'`);
+	$name =~ s{^(\w):}{/\l$1};
+	return $name ne $dir ? $name : Cwd::abs_path(`cygpath -m '$dir'` =~ s/\n//r);
 }
 
 sub leftovers { return grep { !m{/lock\z} } glob "'$data/running'/*/*" }

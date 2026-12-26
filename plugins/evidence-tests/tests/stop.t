@@ -63,6 +63,8 @@ subtest 'killed at once' => sub {
 	isnt($code, 0, 'a second run in the same project is refused');
 	like($busy, qr/^Another mutation run is at work/, 'with the reason');
 	like((run($dir, '', '--recover'))[0], qr/^A mutation run is still at work on/, 'a run that is at work is left alone');
+	like((run(other_name($dir), '', '--recover', '--hook', 'SessionStart'))[0], qr/still at work on/, 'a session that starts in this project hears of it');
+	is((run(project(), '', '--recover', '--hook', 'SessionStart'))[0], '', 'one in another project does not');
 	like(read_file("$dir/limit.pl"), qr/< 10/, 'with its mutant');
 
 	kill 'KILL', $pid;
@@ -169,7 +171,7 @@ subtest 'stopped by a request' => sub {
 
 	# Without git the project is the folder of the call.
 	require $SCRIPT;
-	$dir = Cwd::abs_path(project());
+	$dir = main::real(project());
 	rmdir "$dir/.git";
 	mkdir "$dir/lib";
 	ok(main::works_in($dir, $dir) && main::works_in($dir, "$dir/lib"), 'without git an agent works in its folder and below');
