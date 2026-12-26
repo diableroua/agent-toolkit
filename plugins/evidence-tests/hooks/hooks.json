@@ -1,0 +1,18 @@
+{
+	"description": "Puts back a file that an interrupted mutation run has left changed",
+	"hooks": {
+		"SessionStart": [
+			{
+				"matcher": "startup|resume",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl\" --data \"${CLAUDE_PLUGIN_DATA}\" --recover --hook",
+						"timeout": 10,
+						"onFailure": "continue"
+					}
+				]
+			}
+		]
+	}
+}
