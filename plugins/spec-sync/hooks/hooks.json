@@ -1,0 +1,27 @@
+{
+	"description": "Keeps the agents of spec-sync independent: only the scripts' prompts, only their own material, and every report kept word for word",
+	"hooks": {
+		"PreToolUse": [
+			{
+				"matcher": "Agent|Task",
+				"hooks": [
+					{ "type": "command", "command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/guard-prompt.pl\"", "timeout": 10, "onFailure": "continue" }
+				]
+			},
+			{
+				"matcher": "Read",
+				"hooks": [
+					{ "type": "command", "if": "Read(//**/plugins/data/spec-sync*/**)", "command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/allow-read.pl\"", "timeout": 10, "onFailure": "continue" }
+				]
+			}
+		],
+		"SubagentStop": [
+			{
+				"matcher": "spec-sync:.*",
+				"hooks": [
+					{ "type": "command", "command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/keep-report.pl\"", "timeout": 30, "onFailure": "continue" }
+				]
+			}
+		]
+	}
+}
