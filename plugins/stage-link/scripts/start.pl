@@ -1,0 +1,109 @@
+#!/usr/bin/env perl
+
+# SessionStart hook. In a project that has not decided yet: one line that tells
+# Claude to ask, once, "by the process or without it". In a project by the
+# process: where the branch stands, also after a compaction. Silent outside git
+# repositories, for agents and in projects without the process. Its own errors
+# stop nothing.
+
+use strict;
+use warnings;
+no warnings 'once';
+use FindBin ();
+use lib $FindBin::Bin;
+
+local $SIG{__WARN__} = sub { };
+exit 0 if ($ENV{STAGE_LINK} // '') eq 'off';
+eval { main(); 1 };
+exit 0;
+
+sub main {
+	require JSON::PP;
+	require StageLink::Branch;
+	require StageLink::Settings;
+	require StageLink::Text;
+	my $call = JSON::PP->new->utf8->decode(do { local $/; <STDIN> });
+	return if $call->{agent_id};
+	my $dir = StageLink::Text::project_dir($call);
+	my $settings = StageLink::Settings::look($dir);
+	my $on = $settings->{on}{$StageLink::Stages::BASE};
+	return if !$on && defined $settings->{answer};
+	my $repo = StageLink::Branch::open_repo($dir) or return;
+
+	# The answer can stand in a folder whose settings do not reach this one.
+	my ($main) = $repo->{common} =~ m{(.+)/\.git\z};
+	for my $folder ($repo->{top}, $main // ()) {
+		last if defined $settings->{answer};
+		next if same($folder, $dir);
+		my $answer = StageLink::Settings::look($folder)->{answer} // next;
+		return if $answer == ($on ? 1 : 0);
+		return StageLink::Text::say($call, "stage-link: the answer for this project is given in $folder: "
+			. ($answer ? 'by the process of Superpowers' : 'without the process') . ". It does not reach $dir, because Claude Code reads project settings only from the folder where it starts. Tell the user in one sentence. "
+			. ($repo->{worktree} ? StageLink::Text::command($answer ? 'by' : 'without', $settings, 'local') . ' in this folder carries it over, from the next session on.' : "Starting Claude Code in $folder settles it."));
+	}
+	return StageLink::Text::say($call, question($repo, $settings)) if !$on;
+
+	# A resumed session still has the text of its start.
+	my @said = (($call->{source} // '') =~ /^(?:resume|fork)\z/ ? () : rule($repo), standing($repo, $settings, $call));
+	my ($id, $version) = StageLink::Settings::installed($StageLink::Stages::BASE);
+	my $told = "$StageLink::Stages::BASE $version" if defined $version && $version ne $StageLink::Stages::TESTED;
+	my $warning;
+	if ($told && !grep { $_->{what} eq 'told' && $_->{text} eq $told } StageLink::Branch::notes($repo)) {
+		$warning = "stage-link was tested with Superpowers $StageLink::Stages::TESTED, and $version is installed. If its skills have other names now, the stages are not linked any more; the question before a merge stays.";
+		StageLink::Branch::note($repo, $call->{session_id}, '', '-', 'told', $told);
+	}
+	StageLink::Text::say($call, join("\n", @said), $warning) if @said || $warning;
+}
+
+sub same { return lc StageLink::Branch::slashes($_[0]) eq lc StageLink::Branch::slashes($_[1]) }
+
+sub question {
+	my ($repo, $settings) = @_;
+	my %authors = map { lc($_) => 1 } StageLink::Branch::git($repo->{dir}, 'log', '-n', 300, '--format=%ae');
+	my $shared = keys %authors > 1;
+	my ($id) = StageLink::Settings::installed($StageLink::Stages::BASE);
+	$settings->{id}{$StageLink::Stages::BASE} = $id if $id;
+	my $scope = $shared ? 'local' : 'project';
+	return 'stage-link: nobody has decided yet whether this project is developed by the process of Superpowers (design, plan, build with tests first, independent review, merge) or without it. '
+		. 'Before the first request that builds or changes something, the user is asked this one question. A question about the code, a look around or a fix of a line or two needs no such question and no mention of it. '
+		. ($id ? '' : 'Superpowers is not installed yet, "by the process" installs it. ')
+		. 'By the process: ' . StageLink::Text::command('by', $settings, $scope, !$id) . ', then the user starts a new session. '
+		. 'Without: ' . StageLink::Text::command('without', $settings, $scope) . '; then the work goes on as usual. '
+		. ($shared ? 'The repository has several authors, so the answer is kept for this user alone (local). With --scope project it would hold for everybody: only if the user says so.'
+			: '--scope local instead keeps the answer out of the repository.');
+}
+
+# What holds in every session, as a request need not lead to a skill of its own.
+sub rule {
+	my ($repo) = @_;
+	return 'stage-link: this project is developed by a process: ' . StageLink::Stages::order() . '. '
+		. 'A fix of a line or two is just made. Everything larger goes through it on a task branch, documents and guides too, and begins with superpowers:brainstorming; '
+		. 'a small change (up to ' . StageLink::Stages::small() . ") needs only the review and the merge question. When a stage ends, the next one begins by itself. $repo->{default} gets no commit without the user's yes. "
+		. 'A stage is left out only with the user\'s yes: ' . StageLink::Text::ask() . ' asks for it with your reason.';
+}
+
+# Where this branch stands, or on the default branch which others are at work.
+sub standing {
+	my ($repo, $settings, $call) = @_;
+	my @notes = StageLink::Branch::notes($repo) or return;
+	my ($branch, $default) = @$repo{qw(branch default)};
+	my $tip = StageLink::Branch::git($repo->{dir}, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}') // return;
+	my @said;
+	if ($branch ne $default) {
+		my $look = StageLink::Branch::look($repo, $branch, $tip, $default);
+		return if !$look->{commits} && (!%{ $look->{begun} } || $look->{done}{merge});
+		@said = StageLink::Branch::describe($repo, $branch, $look, $settings->{on});
+		my $next = StageLink::Branch::next_stage($look, $settings->{on});
+		push @said, ($look->{begun}{ $next->{id} } ? 'To go on with: ' : 'Next: ') . (StageLink::Stages::skills($next))[0] . '.' if $next;
+	}
+	else {
+		my %last;
+		$last{ $_->{branch} } = $_->{stage} for grep { $_->{what} eq 'begun' } @notes;
+		my @open = map { my ($name, $where) = split /\t/; $last{$name} ? "$name (last stage begun: $last{$name}" . ($where ? ", in $where" : '') . ')' : () }
+			StageLink::Branch::git($repo->{dir}, 'for-each-ref', "--no-merged=$default", '--format=%(refname:short)%09%(worktreepath)', 'refs/heads');
+		push @said, 'Branches at work: ' . join(', ', @open[0 .. ($#open > 4 ? 4 : $#open)]) . '.' if @open;
+		my ($last) = grep { $_->{what} eq 'begun' && $_->{session} eq ($call->{session_id} // '') } reverse @notes;
+		push @said, "The last stage begun in this session: $last->{stage}." if $last && $last->{branch} eq $default;
+	}
+	return @said;
+}
