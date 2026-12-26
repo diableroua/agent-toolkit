@@ -5,10 +5,10 @@ Reviews a change before it is merged, in any git project and language.
 The session that wrote a change is a poor judge of it: it knows what it meant, and it tells the reviewer. Here a script gathers the material and separate agents judge it:
 
 1. The **code reviewer** gets the diff, the code, the project rules and the history of the replaced lines. It is not told what the change is for. It runs the project's code in a copy, and its report says what it ran and what it only read. In a second copy it breaks the most important new behaviour on purpose and reports the wrong versions that no test notices. A large change (over 400 changed lines or 25 files) gets two of them: one follows data and time, the other the user and the edges.
-2. The **request checker** gets your own messages, word for word, and the diff. Beside a short or numbered answer ("2 - fix it") it also gets what Claude had written before it, up to 3,000 characters, marked as Claude's words. It reports what you asked for and did not get, and what changed without being asked.
+2. The **request checker** gets your own messages, word for word, and the diff. Beside a short or numbered answer ("2 - fix it") it also gets what Claude had written before it, up to 3,000 characters, marked as Claude's words. It reports what you asked for and did not get, and what changed without being asked. A spec or a plan in the project counts too, below your own words: one that you name in a message, one with a usual name (`docs/spec.md`, `plans/refunds.md`) that the change touches, and the others with such names when there are at most five.
 3. The **verifier** tries to refute every serious finding that the reviewer did not see fail, by building the failure or following the path. Refuted findings are dropped, unproved ones become questions.
 
-You get one numbered list in your language and choose what to fix. Only that is fixed, and then the fixes alone are checked.
+You get one numbered list in your language and choose what to fix. Only that is fixed, and then the fixes alone are checked. If you have said beforehand what to fix, it does not stop to ask.
 
 ## Use
 
@@ -19,6 +19,8 @@ You get one numbered list in your language and choose what to fix. Only that is 
 /change-review:review some-branch     a branch that is not checked out
 /change-review:review #12             a GitHub pull request
 /change-review:review #12 --comment   the same, then the findings you choose as inline comments
+/change-review:review fix blockers and majors, list the rest
+                                      without a question in between
 ```
 
 Claude also offers a review at the end of a piece of work and before a merge.

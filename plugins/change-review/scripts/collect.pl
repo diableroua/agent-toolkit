@@ -4,11 +4,14 @@
 # one for the code reviewer, without a word of the author, and one for the
 # request checker. Prints what the main session needs, the prompts included.
 #
-#   collect.pl [--session ID] [--out DIR] [TARGET]
+#   collect.pl [--session ID] [--out DIR] [--spec FILE]... [TARGET]
 #   collect.pl [--out DIR] --fixes REVIEW_DIR
 #
 # TARGET: nothing (current branch), "uncommitted", A..B, a branch or commit,
 # a pull request number or URL.
+#
+# --spec names a spec or a plan that the change was made for. Those with a usual
+# name are found without it.
 
 use strict;
 use warnings;
@@ -34,11 +37,18 @@ my $GENERATED = qr{(?:^|/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|
 	|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock|go\.sum|flake\.lock)\z
 	|\.min\.(?:js|css)\z|\.(?:js|css)\.map\z}x;
 
-my %opt;
+# Documents that say what is wanted. Many projects keep one plan per task: then
+# only those that belong to the change are named.
+my $DOCUMENT = qr{\.(?:md|mdx|rst|adoc)\z}i;
+my $SPEC = qr{(?:^|/)(?:\.?(?:specs|plans)/|(?:[^/]*[-_. ])?(?:specs?|specification|requirements|prd|plans?)[-_. ][^/]*\z)}i;
+my $MANY_SPECS = 5;
+
+my %opt = (spec => []);
 my @rest;
 while (@ARGV) {
 	my $arg = shift @ARGV;
-	if ($arg =~ /^--(session|out|fixes)\z/) { $opt{$1} = shift @ARGV }
+	if ($arg eq '--spec') { push @{ $opt{spec} }, shift @ARGV // '' }
+	elsif ($arg =~ /^--(session|out|fixes)\z/) { $opt{$1} = shift @ARGV }
 	elsif ($arg =~ /^--/) { fail("unknown option $arg") }
 	else { push @rest, $arg }
 }
@@ -79,6 +89,7 @@ my $request = folder('request');
 for my $name ('change.md', 'diff.patch') {
 	spew("$request/$name", slurp("$review/$name"));
 }
+my @specs;
 my $found = write_request("$request/request.md", $change);
 print_summary();
 exit 0;
@@ -456,6 +467,29 @@ sub stamp {
 	return sprintf '%04d-%02d-%02d %02d:%02d UTC', $t[5] + 1900, $t[4] + 1, @t[3, 2, 1];
 }
 
+# The spec and the plan of the project, as far as they belong to this change:
+# named with --spec, or by the user when the diff leaves them as they are, or with
+# a usual name and changed by the diff. The others only when they are few.
+sub specs {
+	my (@messages) = @_;
+	my %changed = map { $_->{path} => 1 } @$files;
+	my $said = join "\n", map { $_->{text} } @messages;
+	utf8::encode($said);
+	my @documents = grep { $_ =~ $DOCUMENT } split /\0/, git($repo, 'ls-tree', '-r', '-z', '--name-only', $change->{tree}) // '';
+	my %is = map { $_ => 1 } grep { !$changed{$_} && $said =~ m{(?<![\w./-])(?:\./)?\Q$_\E(?![\w/-])} } @documents;
+	for my $given (@{ $opt{spec} }) {
+		(my $path = $given =~ m{^/} ? native($given) : slashes($given)) =~ s{^(?:\Q$repo\E/|\./)}{};
+		if (length $path && git_ok($repo, 'cat-file', '-e', "$change->{tree}:$path")) { $is{$path} = 1 }
+		else { push @notes, "$given is not among the reviewed files, so the request checker does not get it." }
+	}
+	my @usual = grep { $_ =~ $SPEC && !$is{$_} } @documents;
+	my @others = grep { !$changed{$_} } @usual;
+	$is{$_} = 1 for grep { $changed{$_} } @usual;
+	if (@others <= $MANY_SPECS) { $is{$_} = 1 for @others }
+	else { push @notes, scalar(@others) . ' more documents look like a spec or a plan. The request checker is not told of them: name the right one with --spec.' }
+	return map { $_ . ($changed{$_} ? ' (changed by this diff)' : '') } sort keys %is;
+}
+
 sub write_request {
 	my ($file, $change) = @_;
 	my $since = commit($change->{base}) ? commit_time($change->{base}) : 0;
@@ -488,6 +522,8 @@ sub write_request {
 		utf8::encode($part);
 		$text .= $part;
 	}
+	@specs = specs(@{ $found->{earlier} }, @{ $found->{messages} });
+	$text .= "## Spec or plan in the project\n\nBelow the user's own words. Paths are relative to the code.\n\n" . join('', map { "- $_\n" } @specs) . "\n" if @specs;
 	if (my $pr = $change->{pr}) {
 		my $part = "## Pull request description, written by the author of the change\n\n$pr->{title}\n\n" . ($pr->{body} // '') . "\n";
 		utf8::encode($part);
@@ -511,6 +547,7 @@ sub print_summary {
 	my $messages = @{ $found->{messages} };
 	print $messages ? "Request: $messages message(s) of the user\n"
 		: "Request: NONE FOUND in $found->{files} transcript(s)\n";
+	print 'Spec or plan: ', join(', ', @specs), "\n" if @specs;
 	print "Pull request: $change->{pr}{url}\n" if $change->{pr};
 	print_notes();
 	# One reader loses the thread in a large change: two divide the attention.
