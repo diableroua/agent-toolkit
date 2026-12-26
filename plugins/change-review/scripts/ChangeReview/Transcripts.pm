@@ -44,9 +44,9 @@ sub inside {
 	return $path eq $root || index($path, "$root/") == 0;
 }
 
-# Folders are named after the directory the session started in, with every
-# other character replaced by a dash. Two directories can share a name, so the
-# directory written in the file decides.
+# The directory written in a file decides. The folder is named after it, with
+# every character but ASCII letters and digits replaced by a dash, so two
+# directories can share one: it counts only for a file that names no directory.
 sub session_files {
 	my ($repo, $session) = @_;
 	my $projects = config_dir() . '/projects';
@@ -59,18 +59,18 @@ sub session_files {
 	for my $folder (@folders) {
 		my $current = $session && "$projects/$folder/$session.jsonl";
 		$files{$current} = 1 if $current && -f $current;
-		my @near = grep {
-			(my $slug = $_) =~ s/[^A-Za-z0-9]/-/g;
+		my $near = grep {
+			utf8::decode(my $slug = $_);
+			$slug =~ s/[^A-Za-z0-9]/-/g;
 			# Very long names are cut and get a hash at the end.
 			$slug = substr $slug, 0, 150;
 			index(same_case($folder), same_case($slug)) == 0;
 		} @roots;
-		next if !@near;
 		opendir my $inner, "$projects/$folder" or next;
 		for my $name (grep { /\.jsonl\z/ } readdir $inner) {
 			my $file = "$projects/$folder/$name";
 			my $cwd = first_cwd($file);
-			$files{$file} = 1 if !defined $cwd || grep { inside($cwd, $_) } @roots;
+			$files{$file} = 1 if defined $cwd ? grep { inside($cwd, $_) } @roots : $near;
 		}
 		closedir $inner;
 	}

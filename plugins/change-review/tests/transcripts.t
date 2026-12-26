@@ -21,7 +21,7 @@ sub request {
 }
 
 sub changed_repo {
-	my $dir = repo();
+	my $dir = repo(@_);
 	write_file("$dir/price.js", "export const price = 2;\n");
 	return $dir;
 }
@@ -142,6 +142,20 @@ subtest 'when and where' => sub {
 	unlike($request, qr/NOISE|started elsewhere/, 'not of other projects');
 	($request) = request($dir, '--session', 'current');
 	like($request, qr/started elsewhere/, 'the current session counts wherever it began');
+};
+
+subtest 'a project whose path has letters of another script' => sub {
+	# The names of folders and git's output are bytes.
+	my ($shop, $twin) = map { utf8::encode(my $name = $_); $name } 'Мой магазин', 'Мои магазин';
+	my $dir = changed_repo($shop);
+	transcript($dir, 'one', user_says('Asked here'));
+	transcript($dir =~ s/\Q$shop\E\z/$twin/r, 'two', user_says('NOISE of a project whose folder has the same name'));
+	my ($request) = request($dir);
+	like($request, qr/Asked here/, 'its sessions are found');
+	unlike($request, qr/NOISE/, 'and no others');
+	# A record of another format, without a directory.
+	transcript($dir, 'three', q({"kind":"message"}));
+	like((request($dir))[1], qr/1 transcript\(s\) hold no record of a known kind/, 'a file that names no directory belongs to its folder');
 };
 
 subtest 'no request is said, not invented' => sub {
