@@ -92,6 +92,9 @@ subtest 'the settings of the repository that is merged' => sub {
 	is(asked($dir, $merge), '', 'local before project and user');
 	unlink "$dir/.claude/settings.local.json";
 	like(asked($dir, $merge), qr/design, plan, review/, 'and all of them together say what is on');
+	settings($dir, 'settings', superpowers => 1, 'change-review' => 0);
+	like(asked($dir, $merge), qr/stages: design, plan\. Not available: review/, 'the project before the user');
+	settings($dir, 'settings', superpowers => 1, 'change-review' => 1);
 
 	my $other = repo(superpowers => undef, 'change-review' => undef, 'evidence-tests' => undef, 'spec-sync' => undef, 'agent-retro' => undef);
 	feature($other, 'cart');

@@ -29,12 +29,15 @@ subtest 'given on the default branch' => sub {
 	branch($dir, 'late', 100);
 	like(merging($dir, 'late'), qr/without these stages: design, plan, review\. Confirm/, 'nor to one made from a later commit');
 
-	git($dir, 'checkout', '-q', 'cart');
-	told($dir, 'superpowers:writing-plans');
-	my $first = git($dir, 'rev-parse', 'main~');
+	$dir = repo();
+	script($dir, 'leave-out', $_, 200, 'a trial') for qw(design plan review);
+	later($dir, 100);
+	branch($dir, 'cart', 100);
+	told($dir, 'superpowers:executing-plans');
+	later($dir, 50);
 	git($dir, 'checkout', '-q', 'main');
 	git($dir, 'branch', '-D', 'cart');
-	branch($dir, 'again', 100, $first);
+	branch($dir, 'again', 100);
 	like(merging($dir, 'again'), qr/without these stages: design, plan, review\. Confirm/, 'nor to a later one after the first is deleted');
 };
 

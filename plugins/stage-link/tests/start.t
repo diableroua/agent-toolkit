@@ -23,6 +23,7 @@ subtest 'the one question' => sub {
 	my $dir = repo(superpowers => undef);
 	my $text = start($dir);
 	like($text, qr/nobody has decided yet/, 'is asked when the project has no answer, also when the user has the plugin switched off everywhere');
+	like($text, qr/a small addition too, the first step is this one question, before files are changed/, 'also before a small change');
 	unlike($text, qr/plugin install/, 'nothing is installed twice');
 	for my $alone (['CLAUDE_CODE_ENTRYPOINT', 'sdk-cli'], ['CLAUDE_CODE_ENTRYPOINT', 'sdk-ts'], ['CLAUDE_CODE_ENTRYPOINT', 'sdk-py'], ['CI', 'true']) {
 		local $ENV{ $alone->[0] } = $alone->[1];

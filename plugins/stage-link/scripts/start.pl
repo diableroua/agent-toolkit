@@ -73,7 +73,8 @@ sub question {
 	$settings->{id}{$StageLink::Stages::BASE} = $id if $id;
 	my $scope = $shared ? 'local' : 'project';
 	return 'stage-link: nobody has decided yet whether this project is developed by the process of Superpowers (design, plan, build with tests first, independent review, merge) or without it. '
-		. 'Before the first request that builds or changes something, the user is asked this one question. A question about the code, a look around or a fix of a line or two needs no such question and no mention of it. '
+		. 'Only the user decides this, once. When a request adds or changes behaviour, a small addition too, the first step is this one question, before files are changed, and the work begins after the answer. '
+		. 'Without the question, and without a word about it, go only: an answer about the code, a look around, a fix of a line or two such as a typo. '
 		. ($id ? '' : 'Superpowers is not installed yet; "by the process" installs it for this project only, and the user is told so in the question. ')
 		. 'By the process: ' . StageLink::Text::command('by', $settings, $scope, !$id) . ', then the user starts a new session. '
 		. 'Without: ' . StageLink::Text::command('without', $settings, $scope) . '; then the work goes on as usual. '

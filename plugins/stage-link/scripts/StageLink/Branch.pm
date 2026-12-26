@@ -106,9 +106,10 @@ sub heir {
 		my ($time, $from) = birth($repo, $name);
 		$born{$name} = $time if $from eq $note->{commit};
 	}
-	# A deleted branch has no reflog, but it may have left events.
+	# A deleted branch has no reflog, but it may have left events. Where it came
+	# from is not known then: it counts as one that was made from here.
 	for (notes($repo)) {
-		next if $_->{branch} eq '' || $_->{branch} eq $repo->{default} || $alive{ $_->{branch} } || $_->{commit} ne $note->{commit};
+		next if $_->{branch} eq '' || $_->{branch} eq $repo->{default} || $alive{ $_->{branch} };
 		$born{ $_->{branch} } //= $_->{time};
 	}
 	my @before = grep { $alive{$_} && $born{$_} < $note->{time} } keys %born;
