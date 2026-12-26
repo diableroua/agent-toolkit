@@ -25,7 +25,7 @@ After 10 merges since the last retro Claude is told, once, that it may offer one
 - Claude Code does not write everything into the history: titles, permission checks, the making of a compaction and search fees are missing, so the real cost is somewhat higher.
 - "Sent back" means that the main session wrote to an agent that had finished. A review doing its job looks the same. This and the cost of skills rest on marks that older versions of Claude Code did not write.
 - "Never used" means: was offered in the period, and the history shows no use.
-- What an hour's cache would have cost assumes that the same work is done in the same way. Only contexts lost after a pause of five minutes to an hour, with the same model, count as saved.
+- What an hour's cache would have cost assumes that the same work is done in the same way. Only contexts lost between two requests of the same model that were five minutes to an hour apart count as saved.
 - The sizes of large outputs are bytes divided by four, a rough count of tokens.
 - A session belongs to the project when it started in one of its git worktrees. A session started in a worktree outside the project that has been removed since is not found.
 - The history is not a documented format, and Claude Code deletes it, after 30 days by default. When a file is not understood, the summary says so.

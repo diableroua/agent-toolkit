@@ -239,11 +239,11 @@ subtest 'what fills the context' => sub {
 		reply('10:03', 'm2', [0, 1, 100_000, 10_000], calls('t2', 'Read', file_path => "$dir/small.txt")),
 		result('10:04', 't2', 'x' x 19_999),
 		reply('10:05', 'm3', [0, 1, 110_000, 10_000]),
-		said('10:06', 'And now?'),
+		said('10:19', 'And now?'),
 		reply('10:20', 'm4', [0, 1, 0, 130_000]),
 		{ type => 'system', subtype => 'compact_boundary', timestamp => '2026-03-10T10:21:00.000Z', compactMetadata => { trigger => 'auto', preTokens => 130_000 } },
 		reply('10:22', 'm5', [0, 1, 0, 60_000]),
-		result('10:23', 't3', 'ok'),
+		result('11:59', 't3', 'ok'),
 		reply('12:00', 'm6', [0, 1, 20_000, 0, 40_000]),
 	);
 	my $summary = measure($dir);
@@ -284,6 +284,30 @@ subtest 'what an hour of cache would have cost' => sub {
 	my $summary = measure($switch);
 	like($summary, qr/promptCacheTtl\): about \$0\.80 more$/m);
 	like($summary, qr/^`main dialog` \| 3 \| 0 \| 3 \| 1 \| 1 \| 0 \|/m, 'the change of the model is counted, and exactly 5 minutes is not over them');
+};
+
+subtest 'the cache lives from request to request' => sub {
+	my $lost = [0, 0, 0, 100_000];
+	my $typed = sub { return { type => 'attachment', timestamp => "2026-03-10T$_[0]" . (length $_[0] < 6 ? ':00' : '') . '.000Z',
+		attachment => { type => 'queued_command', origin => { kind => 'human' }, prompt => 'On' } } };
+	# Written twice for an hour 0.40 more; read the second time only 0.01 more.
+	my $long = project('long reply');
+	session($long, 'aaaaaaaa-1', said('10:00', 'Go'), reply('10:00:10', 'm1', $lost), reply('10:04', 'm1', $lost, calls('t1', 'Bash', command => 'make')),
+		result('10:05:10', 't1', 'ok'), $typed->('10:02'), reply('10:05:20', 'm2', $lost));
+	my $summary = measure($long);
+	like($summary, qr/promptCacheTtl\): about \$0\.01 more$/m, 'requests 5:10 apart, though the pause after a long reply was 1:20');
+	like($summary, qr/^`main dialog` \| 1 \| 1 \| 0 \| 0 \| 1 \| 0 \|/m, 'counted as over 5 minutes');
+
+	my $near = project('near');
+	session($near, 'aaaaaaaa-1', said('10:00', 'Go'), reply('10:00:10', 'm1', $lost),
+		$typed->('10:04:50'), reply('10:05:20', 'm2', $lost));
+	$summary = measure($near);
+	like($summary, qr/promptCacheTtl\): about \$0\.40 more$/m, 'requests 4:50 apart, though the replies are 5:10 apart');
+	like($summary, qr/^`main dialog` \| 1 \| 0 \| 1 \| 0 \| 0 \| 0 \|/m);
+
+	my $again = project('again');
+	session($again, 'aaaaaaaa-1', said('10:00', 'Go'), reply('10:00:10', 'm1', $lost), reply('10:06', 'm2', $lost));
+	like(measure($again), qr/promptCacheTtl\): about \$0\.01 more$/m, 'a request that nothing in the history caused has the time of its reply');
 };
 
 subtest 'skills' => sub {

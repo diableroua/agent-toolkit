@@ -117,21 +117,25 @@ sub assistant {
 	my $hour = ref $usage->{cache_creation} eq 'HASH' ? $usage->{cache_creation}{ephemeral_1h_input_tokens} // 0 : 0;
 	my %tokens = (input => $usage->{input_tokens} // 0, output => $usage->{output_tokens} // 0,
 		read => $usage->{cache_read_input_tokens} // 0, write_5m => $written - $hour, write_1h => $hour);
+	# The provider keeps a prompt for minutes from the request that used it last.
+	# A request is as old as the last thing it brought: a message or a result.
+	if ($id ne ($at->{id} // '')) {
+		@$at{qw(id requested_before requested)} = ($id, $at->{requested}, delete $at->{brought} // $at->{time});
+	}
 	my ($reply, $new) = once($at, 'replies', $id, model => $message->{model} // 'not named', tokens => \%tokens,
 		fast => ($usage->{speed} // '') eq 'fast', us => ($usage->{inference_geo} // '') eq 'us',
 		skill => $record->{attributionSkill}, version => $record->{version} // '?', effort => $record->{effort} // '?');
 	if ($new) {
 		$at->{asked}++;
-		# The provider keeps a prompt for minutes; after that it is written again.
 		my $before = $at->{context} // 0;
 		if ($before >= $SMALL && $tokens{read} < $before / 2) {
 			$reply->{lost} = $written < $before - $tokens{read} ? $written : $before - $tokens{read};
-			$reply->{pause} = $at->{time} - $at->{answered};
+			$reply->{pause} = $at->{requested} - $at->{requested_before};
 			$reply->{waited} = $at->{waited};
 			$reply->{switched} = $at->{model} ne $reply->{model};
 		}
 	}
-	@$at{qw(context answered model)} = ($tokens{input} + $tokens{read} + $written, $at->{time}, $reply->{model});
+	@$at{qw(context model)} = ($tokens{input} + $tokens{read} + $written, $reply->{model});
 	# The first lines of a reply can be written before it is complete.
 	$reply->{tokens} = \%tokens if $tokens{output} > $reply->{tokens}{output};
 	$at->{reply} = $reply;
@@ -144,6 +148,13 @@ sub assistant {
 	}
 }
 
+# The latest counts: a message typed during the work is written after the result
+# it waited for, with the time when it was typed.
+sub brought {
+	my ($at) = @_;
+	$at->{brought} = $at->{time} if $at->{time} > ($at->{brought} // 0);
+}
+
 sub user {
 	my ($at, $record) = @_;
 	my $message = $record->{message};
@@ -151,6 +162,7 @@ sub user {
 	my @results = grep { ref eq 'HASH' && ($_->{type} // '') eq 'tool_result' } blocks($message->{content});
 	# Whether the next reply comes after a tool or after a message.
 	$at->{waited} = @results ? 1 : 0;
+	brought($at);
 	for my $block (@results) {
 		my $text = text_of($block->{content});
 		my $refused = $block->{is_error} && ($text =~ /^The user doesn't want to /
@@ -181,6 +193,7 @@ sub attachment {
 	my $type = $note->{type} // '';
 	my $history = $at->{history};
 	if ($type eq 'queued_command') {
+		brought($at);
 		return from_lead($at, $note->{origin}, 1) if $at->{agent};
 		prompt($at, prompt_of($record), 'typed during the work');
 	}

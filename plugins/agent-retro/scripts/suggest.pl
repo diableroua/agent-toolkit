@@ -10,7 +10,7 @@ use warnings;
 use FindBin ();
 use lib $FindBin::Bin;
 use AgentRetro::Json qw(decode encode);
-use AgentRetro::Project qw(git roots tips store load create retros);
+use AgentRetro::Project qw(git roots tips store load keep create retros);
 
 local $SIG{__WARN__} = sub { };
 eval {
@@ -27,8 +27,9 @@ eval {
 	my $last = (retros($store))[-1];
 	# Without a retro merges count from the day the plugin came to the project.
 	my $from = $last // load("$store/first-seen.json");
+	# A broken file is replaced, in one step and like a missing one.
 	if (!$from->{until}) {
-		create("$store/first-seen.json", { until => time, tips => [tips($root)] }) if defined git($root, 'rev-parse', '--git-dir');
+		keep("$store/first-seen.json", { until => time, tips => [tips($root)] }) if defined git($root, 'rev-parse', '--git-dir');
 		exit 0;
 	}
 	my $mark = "$store/suggested-$from->{until}";

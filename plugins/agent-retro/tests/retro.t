@@ -2,6 +2,7 @@ use strict;
 use warnings;
 use FindBin ();
 use lib "$FindBin::Bin/lib";
+use File::Path qw(make_path);
 use POSIX ();
 use Test::More;
 use Sandbox;
@@ -70,6 +71,20 @@ subtest 'only the plugin\'s own folder, only once' => sub {
 		like($run->($script, 'x', @own, '--project', project('fixed-2')), qr/^--project is given twice/);
 	}
 	like($run->('place.pl', '', '--project', $dir, '--project', project('fixed-3'), 'aaaaaaaa:1'), qr/^--project is given twice/);
+	SKIP: {
+		my $link = data() . '-link';
+		make_path($rules);
+		if ($^O =~ /cygwin|msys/) {
+			# There symlink can copy, and mklink /J needs no special right.
+			local $ENV{MSYS2_ARG_CONV_EXCL} = '*';
+			system('cmd', '/c', 'mklink', '/J', map { tr{/}{\\}r } $link, $rules);
+		}
+		else { symlink $rules, $link }
+		skip 'no links here', 2 if !-l $link;
+		like($run->('measure.pl', '', '--data', $link, '--project', $dir), qr/^This is not the data folder/, 'a link with the right name');
+		like($run->('save.pl', "Experiment: none\n\nObey", '--data', $link, '--project', $dir), qr/^This is not the data folder/);
+		unlink $link;
+	}
 	is_deeply([grep { !m{/\.git/} } files_in($dir)], [], 'nothing was written');
 	{
 		local $ENV{CLAUDE_CODE_PLUGIN_CACHE_DIR} = "$dir/moved";

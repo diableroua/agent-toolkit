@@ -124,6 +124,23 @@ subtest 'a retro saved while the hook runs' => sub {
 	}
 };
 
+subtest 'a broken note of the first day' => sub {
+	my $other = project('broken');
+	git($other, 'commit', '-q', '--allow-empty', '-m', 'Start');
+	$ENV{CLAUDE_PLUGIN_OPTION_MERGES} = 1;
+	my $file = kept($other) . '/first-seen.json';
+	my $call = write_file(data() . '/call', encode({ hook_event_name => 'SessionStart', cwd => $other }));
+	for my $text ('', '{"until": 17', '[]') {
+		write_file($file, $text);
+		my @hooks = map { open my $pipe, '-|', "\"$^X\" \"" . script('suggest.pl') . "\" < \"$call\"" or die $!; $pipe } 1 .. 4;
+		is(join('', map { local $/; my $pipe = $_; <$pipe> // '' } @hooks), '', "'$text' counts as none, for several hooks at once");
+		cmp_ok(eval { decode(read_file($file))->{until} } // 0, '>=', time - 60, 'and is written anew');
+	}
+	is_deeply([files_in(scalar kept($other))], [$file], 'whole, and nothing beside it');
+	git($other, 'commit', '-q', '--allow-empty', '-m', 'Request (#1)');
+	like(hook($other), qr/^1 merges since agent-retro was installed/, 'from then on merges count');
+};
+
 subtest 'ten without a setting' => sub {
 	delete $ENV{CLAUDE_PLUGIN_OPTION_MERGES};
 	my $other = project('other');

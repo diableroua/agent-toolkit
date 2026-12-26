@@ -39,12 +39,17 @@ subtest 'keys, tokens and passwords are masked' => sub {
 		'https://example.com/api/webhooks/12/abc-d' => 'https://example.com/api/webhooks/[masked]', 'https://api.example.org/bot12:ab-c/send' => 'https://api.example.org/bot[masked]/send',
 		'key wJalrXUtnFEMI/K7MDENG/bPxRfiCYzzzzzzzKEY!' => 'key [masked]!',
 		'Authorization: Basic dXNlcjpwYXNz' => 'Authorization: Basic [masked]', 'Authorization: hunter two' => 'Authorization: [masked]', 'Basic dXNlcjpwYXNzd29y' => 'Basic [masked]',
+		'token: ab12cd34' => 'token: [masked]', 'credentials = "two words"' => 'credentials = [masked]', 'TOKEN=hunter2 make' => 'TOKEN=[masked] make', 'clientSecret: hunter' => 'clientSecret: [masked]',
+		'X-Auth-Token: hunter' => 'X-Auth-Token: [masked]', 'run --token hunter' => 'run --token [masked]', 'Authorization: Basic hunter' => 'Authorization: Basic [masked]',
+		'https://example.com/hooks/v1/a1b2c3d4e5f6a7b8' => 'https://example.com/hooks/[masked]', 'https://x.webhook.example.com/in/GUID' => 'https://x.webhook.example.com/[masked]',
 		'password="correct horse battery" x' => 'password=[masked] x', q{secret: 'two words'} => 'secret: [masked]',
 		'{"command":"PASSWORD=\"two words\" make"}' => '{"command":"PASSWORD=[masked] make"}', '{"password": "a b", "c": 1}' => '{"password": [masked], "c": 1}',
 	);
 	is(mask($_), $masked{$_}, $_) for sort keys %masked;
 	is(mask($masked{$_}), $masked{$_}, "a second time: $masked{$_}") for sort keys %masked;
-	is(mask($_), $_, "leaves: $_") for ('git show 0e13d17f2c', 'aaaaaaaa/agent-a1b2c3d4e5f6a7b:120', 'the token budget and bearer of news',
+	is(mask($_), $_, "leaves: $_") for ('Cost per token: $5.00, was $8.00', 'cost_per_token: 0.002', 'price of a token: 0.0000005',  'credentials: see the README', 'Basic TypeScript knowledge',
+		'if (token === null)', 'The secret: fewer agents', 'https://code.claude.com/docs/en/hooks-guide/setup', 'https://example.com/docs/webhooks/v2/about',
+		'apps/web/src/S3Upload/components/Button.tsx', 'apps/web/src/S3Upload/components/Button', 'git show 0e13d17f2c', 'aaaaaaaa/agent-a1b2c3d4e5f6a7b:120', 'the token budget and bearer of news',
 		'git@github.com:me/shop.git', 'ssh://git@example.com/shop', 'Basic understanding', 'C:/work/Shop/packages/Core/src/calculations/Prices.ts',
 		'/home/me/work/shop2/packages/core/src/calculations/prices', 'https://code.example.com/docs/en/hooks.md', 'compassion: great', '12 passed, tokens: 1200', 'src/components/a-very-long-file-name-of-a-component.test.ts', '1a2b3c4d-0000-1111-2222-333344445555');
 };

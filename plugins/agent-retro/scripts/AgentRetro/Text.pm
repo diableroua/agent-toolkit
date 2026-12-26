@@ -5,6 +5,7 @@ package AgentRetro::Text;
 use strict;
 use warnings;
 use Exporter 'import';
+use MIME::Base64 qw(decode_base64);
 use POSIX ();
 use Time::Local ();
 
@@ -31,10 +32,13 @@ sub moment {
 
 sub local_time { return POSIX::strftime('%Y-%m-%d %H:%M', localtime $_[0]) }
 
-# Words that name a secret: DB_PASSWORD, jwtSecretKey, --api-key.
-my $SECRET = qr/(?:pass(?:word|wd|phrase)|(?<=_)pass|pwd|secret|token|(?:api|access|private|auth)[_-]?key|credentials?)(?:[_-]?key)?/i;
+# Words that name a secret: DB_PASSWORD, jwtSecretKey, --api-key. Three of them
+# are also ordinary words when they stand alone.
+my $WORD = qr/secret|token|credentials?/i;
+my $NAME = qr/(?:pass(?:word|wd|phrase)|(?<=_)pass|pwd|(?:api|access|private|auth|secret|token)[_-]?key|(?<=[\w-])(?<!per[_-])$WORD)(?:[_-]?key)?/i;
 # A value in quotes, which can themselves be escaped, or one word.
 my $VALUE = qr/(?!["'\\]*\[masked)(?:(\\?["'])(?:(?!\g{-1}).)+\g{-1}|[^\s"',;&\\]+)/;
+my $IS = qr/\s*(?:=>|:=|={1,3}|:)\s*/;
 
 # Whatever looks like a key, a token or a password.
 sub mask {
@@ -42,21 +46,26 @@ sub mask {
 	$text =~ s/-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)/[masked]/gs;
 	# In addresses: a user with or without a password, webhooks, signed links.
 	$text =~ s{(://)(?!git@)([^/\s:@"']*:)?[^/\s@"']+@}{$1 . ($2 // '') . '[masked]@'}ge;
-	$text =~ s{(https?://[^\s"'<>/]*(?:/[^\s"'<>/]*)*?(?:hooks|webhook)[^\s"'<>/]*/)[^\s"'<>)]+}{$1\[masked]}gi;
+	$text =~ s{(https?://(?:[\w-]+\.)*(?:web)?hooks?\.[^\s"'<>/]+/)[^\s"'<>)]+}{$1\[masked]}gi;
+	$text =~ s{(https?://[^\s"'<>]+/(?:web)?hooks?\w*/)(?=\d+/|(?:[^\s"'<>/]+/)*(?=[a-z_-]*\d)[\w-]{16})[^\s"'<>)]+}{$1\[masked]}gi;
 	$text =~ s{(/bot)\d+:[\w-]+}{$1\[masked]}g;
 	$text =~ s{([?&](?:key|sig|signature|auth|code|x-amz-\w+)=)[^&\s"'<>]+}{$1\[masked]}gi;
 	$text =~ s{\b(Bearer\s+)(?=\S*\d|\S{16})[\w.~+/=-]{8,}}{$1\[masked]}gi;
-	$text =~ s{\b(Basic\s+)(?=[\w+/]+[A-Z\d=+/])[\w+/]{6,}={0,2}}{$1\[masked]}g;
+	# What follows Basic is USER:PASSWORD in base64.
+	$text =~ s{\b(Basic\s+)([\w+/]{6,}={0,2})}{ my ($basic, $value) = ($1, $2); $basic . (decode_base64($value) =~ /\A[^\x00-\x1f]*:/ ? '[masked]' : $value) }ge;
+	$text =~ s{(\bAuthorization["']?\s*[:=]\s*(?:\\?["'])?Basic\s+)(?!\[masked)[^\s"'\\]+}{$1\[masked]}gi;
 	$text =~ s/(\bAuthorization["']?\s*[:=]\s*+(?:\\?["'])?+)(?!(?:Basic|Bearer)\b|\[masked)[^"'\r\n\\]+/$1\[masked]/gi;
 	$text =~ s/((?:^|\s)(?:-u|--user)[ =]["']?[^\s:"']+:)[^\s"']+/$1\[masked]/g;
-	$text =~ s/((?:^|[\s"'])--?[\w-]*$SECRET(?:\s+|=))(?!-)$VALUE/$1\[masked]/g;
-	$text =~ s/($SECRET\\?["']?\s*(?:=>|:=|={1,3}|:)\s*)$VALUE/$1\[masked]/g;
+	$text =~ s/((?:^|[\s"'])--?[\w-]*$NAME(?:\s+|=))(?!-)$VALUE/$1\[masked]/g;
+	$text =~ s/($NAME\\?["']?$IS)$VALUE/$1\[masked]/g;
+	$text =~ s/(\b(?:TOKEN|SECRET|CREDENTIALS?)=)$VALUE/$1\[masked]/g;
+	$text =~ s/(\b$WORD\\?["']?$IS)(?=\\?["']|(?=[^\s"',;&\\]*\d)(?=[^\s"',;&\\]*[a-z])[^\s"',;&\\]{8})$VALUE/$1\[masked]/gi;
 	$text =~ s/\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abeoprs]|npm|hf)[-_][\w-]{16,}/[masked]/g;
 	$text =~ s/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{8,}\.[\w-]+(?:\.[\w-]*)?/[masked]/g;
 	# Long runs of letters and digits without a word in them; with a slash only
-	# when capitals and digits touch, as they seldom do in a path.
+	# when capitals and digits touch and no part is a word, as in a path.
 	$text =~ s/(?<![A-Za-z0-9+_])(?=[A-Za-z+_]*\d)[A-Za-z0-9+_]{32,}={0,2}/[masked]/g;
-	$text =~ s{(?<![\w+/.-])(?=[\w+/]*(?:[A-Z]\d|\d[A-Z]))(?=[\w+/]*[a-z])[A-Za-z0-9+/]{32,}={0,2}(?![\w.-])}{[masked]}g;
+	$text =~ s{(?<![\w+/.-])(?=[\w+/]*(?:[A-Z]\d|\d[A-Z]))(?=[\w+/]*[a-z])[A-Za-z0-9+/]{32,}={0,2}(?![\w.-])}{ my $run = $&; $run =~ m{(?:^|/)[A-Z]?[a-z]{2,}(?:/|\z)} ? $run : '[masked]' }ge;
 	return $text;
 }
 

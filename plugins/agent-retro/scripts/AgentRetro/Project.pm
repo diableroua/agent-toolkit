@@ -48,8 +48,10 @@ sub roots {
 	return @roots;
 }
 
-# The newest commits of the default branch, here and on the remote. What they do
-# not contain is new, whatever its date.
+# The newest commits of the default branch, here and on the remote. Merges they
+# do not contain are new, if their date is not before the retro. So one made
+# before it in another clone and pulled later is not counted, and one rewritten
+# after it (a rebase, an amended commit) counts again.
 our @BRANCHES = (map({ "refs/heads/$_" } qw(main master trunk)), 'refs/remotes/origin/HEAD');
 sub tips {
 	my ($root) = @_;

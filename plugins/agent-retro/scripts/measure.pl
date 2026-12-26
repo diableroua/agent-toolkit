@@ -366,8 +366,8 @@ for my $on (top(10, sort { ($large{$b}{cost} // 0) <=> ($large{$a}{cost} // 0) |
 
 if (@lost) {
 	say_line("\n## Contexts written to the cache again\n");
-	say_line('A cached context is kept for 5 minutes or an hour after its last use, by its kind. A reply after a longer pause, or after a change of model or tools, pays for all of it again.');
-	say_line("\nwho | times | after waiting for a tool | after a message | with another model | pause over 5 minutes | over an hour | tokens | extra cost | costliest places");
+	say_line('A cached context is kept for 5 minutes or an hour after its last use, by its kind. A request that comes later than that after the one before, or with another model or other tools, pays for all of it again.');
+	say_line("\nwho | times | after waiting for a tool | after a message | with another model | over 5 minutes after the request before | over an hour | tokens | extra cost | costliest places");
 	for my $kind (sort { ($lost{$b}{cost} // 0) <=> ($lost{$a}{cost} // 0) || $a cmp $b } keys %lost) {
 		my $group = $lost{$kind};
 		my @of = sort { $b->{lost} <=> $a->{lost} || $a->{place} cmp $b->{place} } @{ $group->{of} };
