@@ -87,6 +87,40 @@ subtest 'left out, or not there' => sub {
 	like(asked($dir, 'git switch main && git merge cart'), qr/stages: review\. Left out before with a yes: design \(a trial\), plan \(a trial\)\./, 'but it is named when something else is');
 };
 
+subtest 'the settings nearest to the project count' => sub {
+	my $dir = repo();
+	feature($dir, 'cart');
+	settings('', 'settings', superpowers => 1, 'change-review' => 1);
+	settings($dir, 'settings', superpowers => 1);
+	settings($dir, 'settings.local', superpowers => 0);
+	is(asked($dir, 'git switch main && git merge cart'), '', 'local before project and user');
+	unlink "$dir/.claude/settings.local.json";
+	like(asked($dir, 'git switch main && git merge cart'), qr/design, plan, review/, 'and all of them together say what is on');
+	settings('', 'settings');
+};
+
+subtest 'which branch counts' => sub {
+	my $dir = repo();
+	git($dir, 'branch', 'next');
+	feature($dir, 'cart');
+	git($dir, 'checkout', '-q', 'next');
+	is(asked($dir, 'git merge cart'), '', 'a merge into another branch than the default one is no question');
+	git($dir, 'checkout', '-q', 'main');
+	git($dir, 'worktree', 'add', '-q', "$dir tree", 'cart');
+	settings("$dir tree", 'settings.local', superpowers => 1, 'change-review' => 1);
+	like(asked("$dir tree", 'cd "$MAIN" && git merge cart'), qr/design, plan, review/, 'a folder in a variable is taken for the main checkout in a worktree');
+	git($dir, 'worktree', 'remove', '--force', "$dir tree");
+
+	git($dir, 'checkout', '-q', '-b', 'shop', 'main');
+	told($dir, 'superpowers:brainstorming');
+	(my $old = note($dir)) =~ s/^(\d+)/$1 - 100/gme;
+	write_file("$dir/.git/stage-link/stages.tsv", $old);
+	git($dir, 'checkout', '-q', 'main');
+	git($dir, 'branch', '-D', 'shop');
+	feature($dir, 'shop');
+	like(asked($dir, 'git switch main && git merge shop'), qr/stages: design, plan, review/, 'a stage of a deleted branch is not one of a new branch of that name');
+};
+
 subtest 'a push of what a merge has settled' => sub {
 	my $dir = repo();
 	git($dir, 'init', '-q', '--bare', '../remote.git');

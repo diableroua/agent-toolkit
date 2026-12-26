@@ -41,6 +41,9 @@ subtest 'silent' => sub {
 	commit_file($dir, 'docs/plans/cart.md', plan_text() . "### Task 2: More\n");
 	write_file("$dir/.superpowers/sdd/cart/progress.md", "Task 1: complete (x)\n");
 	is(stop($dir, 'One task is done.'), '', 'while the ledger has tasks left');
+	reviewed($dir, 'passed', 'main', 'cart');
+	is(stop($dir, 'One task is done and reviewed.'), '', 'also when what there is has passed a review');
+	unlink "$dir/.git/change-review/reviews.tsv";
 	git($dir, 'checkout', '-q', 'main');
 	is(stop($dir, 'Built.'), '', 'on the default branch');
 	git($dir, 'checkout', '-q', 'cart');

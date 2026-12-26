@@ -73,7 +73,11 @@ To see where a branch stands: `perl scripts/stage.pl status` in its folder.
 
 ## Cost
 
-Not measured yet.
+Measured in trials with Sonnet, in small invented projects:
+
+- **Text:** about 1,300 tokens for a change that goes through all stages, estimated from the length of the texts: 250 at the start of a session, 80 to 450 at the start of a stage. In a project without the process: none.
+- **Work:** the stages cost far more than this plugin. A feature with design, plan, build, proof and review cost about $1, a small change with its review about $0.30, a typo $0.05. A larger model and a larger project cost more.
+- **Time of the hooks**, on a busy Windows computer where starting Perl alone takes 0.08 s: about 0.15 s for each start of an agent and each command that uses git, gh, perl or rm (one with variables can start four at once, as Claude Code cannot tell what it runs), 0.6 s at the start of a session, about 1 s at the start of a stage and before a merge, 0.2 s at the end of a turn and up to 1.5 s on a branch with open stages. Other commands start no hook.
 
 ## Requirements
 
