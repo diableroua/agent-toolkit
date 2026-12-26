@@ -1,0 +1,7 @@
+{
+	"name": "stage-link",
+	"version": "0.1.0",
+	"description": "Joins Superpowers and the plugins of this marketplace into one process of development: names the next stage when one ends, asks before a stage is left out, and shows what is missing before a merge",
+	"author": { "name": "diableroua" },
+	"keywords": ["process", "workflow", "superpowers", "code-review", "merge"]
+}

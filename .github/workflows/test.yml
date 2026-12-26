@@ -23,6 +23,8 @@ jobs:
         shell: bash
       - run: /usr/bin/perl plugins/evidence-tests/tests/run.pl
         shell: bash
+      - run: /usr/bin/perl plugins/stage-link/tests/run.pl
+        shell: bash
       - run: /usr/bin/perl plugins/change-review/tests/run.pl
         shell: bash
       - run: /usr/bin/perl plugins/spec-sync/tests/run.pl
