@@ -12,7 +12,6 @@ BEGIN { unshift @INC, $0 =~ m{(.*)[/\\]} ? $1 : '.' }
 use StageLink::Settings ();
 
 local $SIG{__WARN__} = sub { };
-my $settings = StageLink::Settings::on() or exit 0;
 eval { main(); 1 };
 exit 0;
 
@@ -21,10 +20,11 @@ sub main {
 	my $call = JSON::PP->new->utf8->decode(do { local $/; <STDIN> });
 	my $name = $call->{tool_input}{skill} // $call->{command_name} // return;
 	my $stage = StageLink::Stages::of_skill($name) or return;
-	require StageLink::Branch;
-	require StageLink::Text;
 	my $cwd = $call->{cwd} // '.';
 	utf8::encode($cwd);
+	my $settings = StageLink::Settings::of($cwd) or return;
+	require StageLink::Branch;
+	require StageLink::Text;
 	my $repo = StageLink::Branch::open_repo($cwd) or return;
 	my ($id, $on) = ($stage->{id}, $settings->{on});
 	my $tip = StageLink::Branch::git($repo->{dir}, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}') // '';
@@ -40,9 +40,9 @@ sub main {
 		my $look = StageLink::Branch::look($repo, $repo->{branch}, $tip, $repo->{default});
 		$state = StageLink::Branch::describe($repo, $repo->{branch}, $look, $on);
 		my @open = StageLink::Branch::missing($look, $on);
-		$state .= ' Before the menu come the open stages (' . join(', ', map { (StageLink::Stages::skills($_))[0] } @open) . '), or the user agrees to leave them out: ' . StageLink::Text::ask() . '.' if @open;
+		$state .= ' Before the menu come the open stages (' . join(', ', map { (StageLink::Stages::skills($_->[0]))[0] } @open) . '), or the user agrees to leave them out: ' . StageLink::Text::ask() . '.' if @open;
 	}
-	push @lines, StageLink::Text::plugins($repo, $settings) if $id eq 'design';
+	push @lines, StageLink::Text::plugins($repo, $settings, $call->{session_id}) if $id eq 'design';
 	my %value = (default => $repo->{default}, small => StageLink::Stages::small(), ask => StageLink::Text::ask(), state => $state);
 	s/\{(default|small|ask|state)\}/$value{$1}/g for @lines;
 	StageLink::Text::say($call, join "\n- ", "stage-link, the process of this project: " . StageLink::Stages::order($id) . ". What holds here:", @lines);

@@ -77,9 +77,12 @@ subtest 'plugins: one question' => sub {
 	script($dir, 'decline', 'evidence-tests', 'rivals');
 	$text = told($dir, 'superpowers:brainstorming');
 	unlike($text, qr/evidence-tests \(stage|second process/, 'a no is kept');
-	like($text, qr/spec-sync \(stage/, 'the rest stays');
+	unlike($text, qr/spec-sync \(stage|has not been asked/, 'and what got no answer is not offered at every design');
+	like((script($dir, 'status'))[0], qr/^Offered, without an answer: spec-sync\.$/m, 'but it is known');
 	script($dir, 'decline', 'spec-sync');
-	unlike(told($dir, 'superpowers:brainstorming'), qr/has not been asked/, 'then nothing');
+	unlike((script($dir, 'status'))[0], qr/^Offered/m, 'until there is one');
+	settings($dir, 'settings.local', superpowers => 1, 'change-review' => 0, sadd => 1);
+	like(told($dir, 'superpowers:brainstorming'), qr/change-review \(stage review.*has not been asked/s, 'one that goes missing later is asked about');
 	unlink "$ENV{CLAUDE_CONFIG_DIR}/plugins/installed_plugins.json";
 };
 

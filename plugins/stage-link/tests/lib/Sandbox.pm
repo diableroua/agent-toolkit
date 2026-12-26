@@ -15,10 +15,11 @@ use lib dirname(__FILE__) . '/../../scripts';
 use StageLink::Branch ();
 use StageLink::Stages ();
 
-our @EXPORT = qw(repo git commit_file write_file read_file settings hook told script reviewed note plan_text $PLUGIN $HOME);
+our @EXPORT = qw(repo git commit_file write_file read_file settings hook guard asked claude_runs later told script reviewed note plan_text pull_request $PLUGIN $HOME);
 our $PLUGIN = File::Spec->rel2abs(dirname(__FILE__) . '/../..');
 $PLUGIN = Cwd::abs_path($PLUGIN);
 
+my $count = 0;
 our $tmp = File::Temp->newdir;
 our $HOME = Cwd::abs_path("$tmp");
 if ($^O =~ /cygwin|msys/) { chomp($HOME = `cygpath -m -l '$HOME'`); chomp($PLUGIN = `cygpath -m '$PLUGIN'`) }
@@ -27,7 +28,7 @@ $ENV{CLAUDE_CONFIG_DIR} = "$HOME/claude folder";
 $ENV{CLAUDE_PLUGIN_ROOT} = $PLUGIN;
 $ENV{GIT_CONFIG_GLOBAL} = "$HOME/gitconfig";
 $ENV{GIT_CONFIG_NOSYSTEM} = 1;
-delete @ENV{qw(CLAUDE_PROJECT_DIR STAGE_LINK CLAUDE_CODE_PLUGIN_CACHE_DIR CLAUDE_CODE_SESSION_ID)};
+delete @ENV{qw(CLAUDE_PROJECT_DIR STAGE_LINK CLAUDE_CODE_PLUGIN_CACHE_DIR CLAUDE_CODE_SESSION_ID CLAUDE_CODE_ENTRYPOINT CI)};
 write_file("$HOME/gitconfig", "[user]\n\tname = Test\n\temail = test\@example.com\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n");
 
 sub write_file {
@@ -76,7 +77,6 @@ sub settings {
 }
 
 # A repository with one commit. By the process with all plugins, unless told otherwise.
-my $count = 0;
 sub repo {
 	my (%plugins) = @_;
 	my $dir = "$HOME/project " . ++$count;
@@ -95,16 +95,60 @@ sub hook {
 	my ($script, $dir, %call) = @_;
 	my $input = write_file("$HOME/stdin", JSON::PP->new->utf8->encode({ session_id => 's1', cwd => $dir, %call }));
 	local $ENV{CLAUDE_PROJECT_DIR} = $ENV{CLAUDE_PROJECT_DIR} // $dir;
-	# As hooks.json does: the program of the command is the argument.
-	my @part = $script ne 'guard' ? () : ref $call{tool_input} ne 'HASH' || !$call{tool_input}{command} ? 'agent'
-		: $call{part} // ($call{tool_input}{command} =~ /stage\.pl/ ? 'perl' : $call{tool_input}{command} =~ /^gh/ ? 'gh' : $call{tool_input}{command} =~ /^(?:rm|Remove-Item)/ ? 'rm' : 'git');
-	my ($out, $code) = run($dir, "$PLUGIN/scripts/$script.pl", $input, @part);
+	my ($out, $code) = run($dir, "$PLUGIN/scripts/$script.pl", $input, ($call{tool_name} // '') eq 'Agent' ? 'agent' : ());
 	return { broken => "exit $code: $out" } if $code;
 	return {} if $out eq '';
 	my $answer = eval { JSON::PP->new->utf8->decode($out) } or return { broken => $out };
 	my $own = $answer->{hookSpecificOutput} || {};
 	return { broken => "wrong event: $out" } if %$own && $own->{hookEventName} ne $call{hook_event_name};
 	return { %$own, defined $answer->{systemMessage} ? (systemMessage => $answer->{systemMessage}) : () };
+}
+
+sub guard {
+	my ($dir, $command, %more) = @_;
+	return hook('guard', $dir, hook_event_name => 'PreToolUse', tool_name => 'Bash', tool_use_id => 't1', tool_input => { command => $command }, %more);
+}
+
+# The question about a command, '' when there is none.
+sub asked {
+	my $answer = guard(@_);
+	return $answer->{broken} if $answer->{broken};
+	return '' if !%$answer;
+	return ($answer->{permissionDecision} eq 'ask' ? '' : "$answer->{permissionDecision}: ") . $answer->{permissionDecisionReason};
+}
+
+# A git command as Claude runs it after a yes: hook, command, hook. Returns the
+# question.
+sub claude_runs {
+	my ($dir, @args) = @_;
+	my %call = (tool_use_id => 'run' . ++$count);
+	my $question = asked($dir, "git @args", %call);
+	git($dir, @args);
+	guard($dir, "git @args", %call, hook_event_name => 'PostToolUse');
+	return $question;
+}
+
+# Makes what is in the record $seconds old.
+sub later {
+	my ($dir, $seconds) = @_;
+	(my $old = note($dir)) =~ s/^(\d+)/$1 - $seconds/gme;
+	write_file("$dir/.git/stage-link/stages.tsv", $old);
+}
+
+# What GitHub says about a pull request: a command "gh" that knows one answer
+# and writes down how it was called.
+sub pull_request {
+	my ($head, $branch, $base) = @_;
+	my $bin = "$HOME/bin";
+	if (!-e "$bin/gh") {
+		write_file("$bin/gh", "#!/bin/sh\necho \"\$*\" >> '$HOME/gh.log'\ncat '$HOME/gh.answer'\n");
+		chmod 0755, "$bin/gh";
+		# The path as this Perl sees it, as a drive letter has a colon.
+		my $path = $^O =~ /cygwin|msys/ ? `cygpath -u '$bin'` : $bin;
+		chomp $path;
+		$ENV{PATH} = "$path:$ENV{PATH}";
+	}
+	write_file("$HOME/gh.answer", defined $head ? "$head $branch $base\n" : '');
 }
 
 # What Claude is told when a skill begins, '' when nothing.

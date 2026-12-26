@@ -12,6 +12,7 @@ use StageLink::Stages ();
 use constant NOWHERE => $^O eq 'MSWin32' ? 'NUL' : '/dev/null';
 
 my @USUAL = ('main', 'master', 'trunk');
+my $FIRST = qr/\tcommit \(initial\)/;
 
 sub slashes { (my $path = $_[0]) =~ s{\\}{/}g; return $path }
 
@@ -45,6 +46,12 @@ sub open_repo {
 		'refs/remotes/origin/HEAD', map { ("refs/heads/$_", "refs/remotes/origin/$_") } @USUAL);
 	my ($default) = ($ref{'refs/remotes/origin/HEAD'} // '') =~ m{^refs/remotes/origin/(.+)};
 	($default) = grep { exists $ref{"refs/heads/$_"} || exists $ref{"refs/remotes/origin/$_"} } @USUAL if !defined $default;
+	if (!defined $default) {
+		# No usual name: the configured one, or the branch that has the first commit.
+		my $wanted = git($dir, 'config', 'init.defaultBranch') // '';
+		my @names = branches({ dir => $dir });
+		($default) = ((grep { $_ eq $wanted } @names), grep { first_entry({ common => $common }, $_) =~ $FIRST } @names);
+	}
 	return { dir => $dir, top => $top, common => $common, branch => $branch, default => $default // $branch,
 		worktree => ($common ne "$top/.git" ? 1 : 0) };
 }
@@ -75,86 +82,145 @@ sub notes {
 	return @notes;
 }
 
-# When a branch was made and from which commit, from its reflog.
-sub birth {
+sub branches { return git($_[0]{dir}, 'for-each-ref', '--format=%(refname:short)', 'refs/heads') }
+
+sub first_entry {
 	my ($repo, $branch) = @_;
-	open my $in, '<', "$repo->{common}/logs/refs/heads/$branch" or return (0, '');
-	my $first = <$in> // '';
-	return $first =~ /^\w+ (\w+) .*> (\d+) [+-]\d+\t/ ? ($2, $1) : (0, '');
+	open my $in, '<', "$repo->{common}/logs/refs/heads/$branch" or return '';
+	return <$in> // '';
+}
+
+# When a branch was made and from which commit, from its reflog.
+sub birth { return first_entry(@_) =~ /^\w+ (\w+) .*> (\d+) [+-]\d+\t/ ? ($2, $1) : (0, '') }
+
+# The one branch that an event on the default branch was about, or ''. A design,
+# a plan or a consent comes before its branch: it goes to the first one made
+# from that commit afterwards, and to no other. Any other stage needs a branch
+# that is there: it was begun in the main folder for a branch in a worktree.
+# Where two could be meant, it is neither: then a question more is asked.
+sub heir {
+	my ($repo, $note) = @_;
+	my (%born, %alive);
+	for my $name (grep { $_ ne $repo->{default} } branches($repo)) {
+		$alive{$name} = 1;
+		my ($time, $from) = birth($repo, $name);
+		$born{$name} = $time if $from eq $note->{commit};
+	}
+	# A deleted branch has no reflog, but it may have left events.
+	for (notes($repo)) {
+		next if $_->{branch} eq '' || $_->{branch} eq $repo->{default} || $alive{ $_->{branch} } || $_->{commit} ne $note->{commit};
+		$born{ $_->{branch} } //= $_->{time};
+	}
+	my @before = grep { $alive{$_} && $born{$_} < $note->{time} } keys %born;
+	if ($note->{what} eq 'begun' && $note->{stage} !~ /^(?:design|plan)\z/ && @before) { return @before == 1 ? $before[0] : '' }
+	my @after = sort { $born{$a} <=> $born{$b} } grep { $born{$_} >= $note->{time} } keys %born;
+	return @after == 1 || @after && $born{ $after[0] } < $born{ $after[1] } ? $after[0] : '';
+}
+
+# The working trees of the repository: { path, branch }.
+sub trees {
+	my ($repo) = @_;
+	return { path => $repo->{top}, branch => $repo->{branch} } if !-d "$repo->{common}/worktrees";
+	my @trees;
+	for (git($repo->{dir}, 'worktree', 'list', '--porcelain')) {
+		if (/^worktree (.+)/) { push @trees, { path => $1, branch => '' } }
+		elsif (/^branch refs\/heads\/(.+)/ && @trees) { $trees[-1]{branch} = $1 }
+	}
+	return @trees;
 }
 
 # Where $branch at commit $tip stands, against commit $base of the default
-# branch: { small, done => {stage => what shows it}, left => {stage => reason}, plan, proof }
+# branch and without what @settled holds: { small, lines, commits,
+# done => {stage => what shows it}, begun, left => {stage => reason},
+# grown => {stage => size of a consent that does not hold any more},
+# failed => {stage => 1}, unfinished, ledger, marked }
 sub look {
-	my ($repo, $branch, $tip, $base) = @_;
+	my ($repo, $branch, $tip, $base, @settled) = @_;
 	my $dir = $repo->{dir};
 	my $fork = git($dir, 'merge-base', $base, $tip) // $base;
 	my (@order, %parents, %tree);
-	for (git($dir, 'log', '--no-show-signature', '--topo-order', '--format=%H %T %P', "$fork..$tip")) {
+	for (git($dir, 'log', '--no-show-signature', '--topo-order', '--ignore-missing', '--format=%H %T %P', "$fork..$tip", @settled ? ('--not', @settled) : ())) {
 		my ($commit, $tree, @from) = split ' ';
 		push @order, $commit;
 		($tree{$commit}, $parents{$commit}) = ($tree, \@from);
 	}
-	my ($lines, @files) = (0);
-	for (git($dir, 'diff', '--numstat', '--no-renames', $fork, $tip)) {
+	my ($lines, $counted, @files, %new) = (0, 0);
+	for (git($dir, 'diff', '--raw', '--numstat', '--no-renames', $fork, $tip)) {
+		if (/^:.* ([A-Z])\d*\t(.+)/) { $new{$2} = $1 eq 'A'; next }
 		my ($added, $removed, $file) = split /\t/;
 		push @files, $file;
+		next if $file =~ $StageLink::Stages::ASIDE;
+		$counted++;
 		$lines += $_ eq '-' ? $StageLink::Stages::SMALL{lines} + 1 : $_ for $added, $removed;
 	}
-	my %look = (small => @order && $lines <= $StageLink::Stages::SMALL{lines} && @files <= $StageLink::Stages::SMALL{files},
-		commits => scalar @order, done => {}, begun => {}, left => {});
+	my %look = (small => @order && $lines <= $StageLink::Stages::SMALL{lines} && $counted <= $StageLink::Stages::SMALL{files},
+		lines => $lines, commits => scalar @order, done => {}, begun => {}, left => {}, grown => {}, failed => {});
 	my $done = $look{done};
 
 	my ($born, $from) = birth($repo, $branch);
 	my %own = map { $_ => 1 } @order;
-	for my $note (notes($repo)) {
-		next if !($own{ $note->{commit} } || $note->{branch} eq $branch && $note->{time} >= $born
-			|| $note->{branch} eq $repo->{default} && $note->{commit} ne '' && $note->{commit} eq $from);
-		$look{begun}{ $note->{stage} } = $note if $note->{what} eq 'begun';
-		$look{left}{ $note->{stage} } = $note->{text} if $note->{what} eq 'left out';
+	for my $note (grep { $_->{what} =~ /^(?:begun|left out)\z/ } notes($repo)) {
+		my $stage = $note->{stage};
+		# On the default branch an event belongs to its commit, and before a
+		# branch is made from there, to that one branch.
+		next if $note->{branch} eq $repo->{default} || $note->{branch} eq ''
+			? !($own{ $note->{commit} } || $branch ne $repo->{default} && $from ne '' && $note->{commit} eq $from && heir($repo, $note) eq $branch)
+			: $note->{branch} ne $branch || $note->{time} < $born;
+		if ($note->{what} eq 'begun') { $look{begun}{$stage} = $note; next }
+		my ($size, $reason) = $note->{text} =~ /^up to (\d+) lines: (.*)/ or next;
+		delete $look{$_}{$stage} for 'left', 'grown';
+		if ($lines <= $size) { $look{left}{$stage} = $reason }
+		else { $look{grown}{$stage} = $size }
 	}
 	# Not "is in the default branch": that holds for a new branch too.
 	$done->{merge} = "in $repo->{default}" if !@order && grep { $_->{what} eq 'merge' && $_->{commit} eq $tip } notes($repo);
 
-	my %tasks;
+	my (%text, $tasks);
 	my @texts = grep { /\.md\z/i } @files;
 	if (@texts) {
 		for (git($dir, 'grep', '-n', '-I', '-E', "$StageLink::Stages::PLAN|^\\*\\*(Spec|Proof):\\*\\*|^### Task [0-9]", $tip, '--', @texts)) {
 			my ($file, $text) = /^\w+:(.+?):\d+:(.*)/ or next;
-			if ($text =~ /$StageLink::Stages::PLAN/) { $done->{plan} //= $file }
-			elsif ($text =~ /^\*\*Spec:\*\*\s*\W*([\w.\/ -]+\.\w+)/) { $done->{design} //= $1 }
-			elsif ($text =~ /^### Task/) { $tasks{$file}++ }
+			if ($text =~ /$StageLink::Stages::PLAN/) { $text{$file}{plan} = 1 }
+			elsif ($text =~ /^\*\*Spec:\*\*\s*\W*([\w.\/ -]+\.\w+)/) { $text{$file}{spec} //= $1 }
+			elsif ($text =~ /^### Task/) { $text{$file}{tasks}++ }
 			elsif (index($text, $StageLink::Stages::MARK) == 0) { $look{marked}++ }
 		}
+		# An edit of a document that was there is no design and no plan of this branch.
+		my ($plan) = grep { $new{$_} && $text{$_}{plan} && $text{$_}{tasks} } sort keys %text;
+		($done->{plan}, $tasks) = ($plan, $text{$plan}{tasks}) if defined $plan;
+		my ($design) = ((map { $_ // () } defined $plan ? $text{$plan}{spec} : ()), grep { $new{$_} && m{(?:^|/)specs?(?:/|\.\w+\z)|design\.\w+\z}i } @texts);
+		$done->{design} = $design if defined $design;
 	}
-	my ($design) = grep { m{(?:^|/)specs?(?:/|\.\w+\z)|design\.\w+\z}i } @texts;
-	$done->{design} = $design if defined $design;
 	my %words = map { $_ => 1 } grep { defined } @$done{qw(design plan)};
 	$done->{build} = @order . ' commit(s)' if grep { !$words{$_} } @files;
-	if ($branch eq $repo->{branch}) {
-		(@look{qw(ledger unfinished)}) = ledger($repo, $done->{plan} && $tasks{ $done->{plan} });
-		# Tasks are left: the build goes on, whatever it has committed.
-		if ($look{unfinished}) { delete $done->{build}; $look{begun}{build} //= {} }
-	}
+	(@look{qw(ledger unfinished)}) = ledger($repo, $branch, $done->{plan}, $tasks) if @order || $branch eq $repo->{branch};
+	# Tasks are left: the build goes on, whatever it has committed.
+	delete $done->{build} if $look{unfinished};
 	for my $stage (grep { $_->{record} && @order } @StageLink::Stages::LIST) {
 		my ($file, $which) = @{ $stage->{record} };
-		my $open = open_commits("$repo->{common}/$file", \@order, \%parents, \%tree);
-		$done->{ $stage->{id} } = 'passed' if $which eq 'every' ? !$open : $open < grep { @{ $parents{$_} } < 2 } @order;
+		my ($open, $last) = results("$repo->{common}/$file", \@order, \%parents, \%tree);
+		if ($which eq 'every' ? !$open : $last eq 'passed') { $done->{ $stage->{id} } = 'passed' }
+		elsif ($last eq 'failed') { $look{failed}{ $stage->{id} } = 1 }
 	}
 	return \%look;
 }
 
-# How many commits no passed result covers. A result covers the commit it names
+# How many commits no passed result covers, and the last result for one of them
+# ('' when there is none). A result covers the commit it names
 # or one with the same files, and what lies between it and its own base. Merge
 # commits are left out. (The rule of change-review, for its file of results.)
-sub open_commits {
+sub results {
 	my ($file, $order, $parents, $tree) = @_;
-	my %last;
+	my (%last, %own);
+	$own{$_} = $own{ $tree->{$_} } = 1 for @$order;
+	my $latest = '';
 	if (open my $in, '<', $file) {
 		while (my $line = <$in>) {
 			$line =~ s/\s+\z//;
 			my (undef, $status, $base, $head, $files) = split /\t/, $line;
-			$last{"$head $files"} = [$status, $base, $head, $files] if defined $files;
+			next if !defined $files;
+			$last{"$head $files"} = [$status, $base, $head, $files];
+			$latest = $status if $own{$head} || $own{$files};
 		}
 	}
 	my $walk = sub {
@@ -175,11 +241,11 @@ sub open_commits {
 			%covered = (%covered, %{ $walk->([$commit], $walk->([$base], {})) });
 		}
 	}
-	return scalar grep { !$covered{$_} && @{ $parents->{$_} } < 2 } @$order;
+	return (scalar(grep { !$covered{$_} && @{ $parents->{$_} } < 2 } @$order), $latest);
 }
 
 # The stages of one branch that it still needs, in order: [stage, state], where
-# state is open, begun, left out or not available.
+# state is open, begun, unfinished, failed, left out or not available.
 sub open_stages {
 	my ($look, $on) = @_;
 	my @open;
@@ -188,6 +254,7 @@ sub open_stages {
 		my ($id, $needed) = @$stage{qw(id needed)};
 		my $begun = $look->{begun}{$id};
 		my $state = $look->{done}{$id} ? '' : exists $look->{left}{$id} ? 'left out'
+			: $id eq 'build' && $look->{unfinished} ? 'unfinished' : $look->{failed}{$id} ? 'failed'
 			: $needed eq 'milestone' || $needed eq 'large' && $look->{small} || $needed eq 'marked' && !$look->{marked} ? ''
 			: !$on->{ $stage->{plugin} } ? 'not available'
 			# A design in the conversation leaves no file: what came after it shows that it ended.
@@ -198,13 +265,13 @@ sub open_stages {
 	return @open;
 }
 
-# The stages that a merge would miss. One that was begun is taken as done when
-# its plugin keeps no result for every commit.
+# The stages that a merge would miss, as in open_stages. One that was begun is
+# taken as done when its plugin keeps no result for every commit.
 sub missing {
 	my ($look, $on) = @_;
-	return map { $_->[0] } grep {
+	return grep {
 		my ($stage, $state) = @$_;
-		$stage->{id} ne 'merge' && ($state eq 'open' || $state eq 'begun' && ($stage->{record} || ['', ''])->[1] eq 'every');
+		$stage->{id} ne 'merge' && ($state =~ /^(?:open|unfinished|failed)\z/ || $state eq 'begun' && ($stage->{record} || ['', ''])->[1] eq 'every');
 	} open_stages($look, $on);
 }
 
@@ -216,9 +283,19 @@ sub next_stage {
 	for my $stage (@StageLink::Stages::LIST) {
 		my $id = $stage->{id};
 		if ($look->{done}{$id} || $look->{begun}{$id}) { undef $next }
-		$next //= $stage if ($state{$id} // '') =~ /^(?:open|begun)\z/;
+		$next //= $stage if ($state{$id} // '') =~ /^(?:open|begun|unfinished|failed)\z/;
 	}
 	return $next;
+}
+
+# A stage with what there is to say about its state.
+sub in_words {
+	my ($look, $stage, $state) = @_;
+	my $id = $stage->{id};
+	my $more = $state eq 'left out' ? $look->{left}{$id} : $state eq 'not available' ? "$stage->{plugin} is not on here"
+		: $state eq 'unfinished' ? $look->{unfinished} : $state eq 'failed' ? 'its last result: failed'
+		: $look->{grown}{$id} ? "left out for up to $look->{grown}{$id} changed lines, now $look->{lines}" : undef;
+	return $id . (defined $more ? " ($more)" : '');
 }
 
 # One line about a branch for Claude.
@@ -228,25 +305,36 @@ sub describe {
 	my %open = map { $_->[0]{id} => $_->[1] } @open;
 	my @done = map { my $id = $_->{id}; $look->{done}{$id} ? "$id ($look->{done}{$id})" : $look->{begun}{$id} && !$open{$id} ? $id : () } @StageLink::Stages::LIST;
 	my %by;
-	push @{ $by{ $_->[1] } }, $_->[1] eq 'left out' ? "$_->[0]{id} ($look->{left}{$_->[0]{id}})" : $_->[1] eq 'not available' ? "$_->[0]{id} ($_->[0]{plugin} is not on here)" : $_->[0]{id} for @open;
+	push @{ $by{ $_->[1] } }, in_words($look, @$_) for @open;
 	return "Branch $branch" . ($look->{small} && $look->{commits} ? ', a small change' : '') . ': '
-		. join('; ', @done ? 'done: ' . join(', ', @done) : (), $look->{ledger} ? $look->{ledger} : (), map { $by{$_} ? "$_: " . join(', ', @{ $by{$_} }) : () } 'left out', 'begun', 'open', 'not available') . '.';
+		. join('; ', @done ? 'done: ' . join(', ', @done) : (), $look->{ledger} && !$look->{unfinished} ? $look->{ledger} : (),
+			map { $by{$_} ? "$_: " . join(', ', @{ $by{$_} }) : () } 'left out', 'begun', 'unfinished', 'failed', 'open', 'not available') . '.';
 }
 
 # The ledgers of Superpowers in a working tree.
 sub ledgers { my ($top) = @_; $top =~ s/([\\ \[\]{}*?~'"])/\\$1/g; return glob "$top/.superpowers/sdd/*/progress.md" }
 
-# How far the ledgers are, in words, and whether tasks are left.
+# How far the ledgers of a branch are, in words, and the same once more when
+# tasks are left. A ledger names its plan in the first line. It can lie in any
+# working tree, as a build is often merged from another one. One that names no
+# plan belongs to the branch of its working tree.
 sub ledger {
-	my ($repo, $tasks) = @_;
+	my ($repo, $branch, $plan, $tasks) = @_;
 	my (@said, $left);
-	for my $file (ledgers($repo->{top})) {
-		open my $in, '<', $file or next;
-		my %done = map { /^\W*Task (\d+): complete/ ? ($1 => 1) : () } <$in>;
-		push @said, "ledger $file: " . (%done ? 'tasks complete: ' . join ' ', sort { $a <=> $b } keys %done : 'no task complete') . ($tasks ? " of $tasks" : '');
-		$left = 1 if keys %done < ($tasks // 1e9);
+	for my $tree (trees($repo)) {
+		for my $file (ledgers($tree->{path})) {
+			open my $in, '<', $file or next;
+			my @lines = <$in>;
+			close $in;
+			my ($of) = ($lines[0] // '') =~ m{plan:\s*[`"']?(?:.*[/\\])?([^/\\`"']+?)[`"']?\s*\z};
+			next if defined $of ? !defined $plan || $plan !~ m{(?:^|/)\Q$of\E\z} : $tree->{branch} ne $branch;
+			my %done = map { /^\W*Task (\d+): complete/ ? ($1 => 1) : () } @lines;
+			push @said, "ledger $file: " . (%done ? 'tasks complete: ' . join ' ', sort { $a <=> $b } keys %done : 'no task complete') . ($tasks ? " of $tasks" : '');
+			$left = 1 if keys %done < ($tasks // 1e9);
+		}
 	}
-	return (join('; ', @said), $left);
+	my $said = join '; ', @said;
+	return ($said, $left ? $said : undef);
 }
 
 1;

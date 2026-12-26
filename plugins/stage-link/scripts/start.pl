@@ -25,22 +25,29 @@ sub main {
 	return if $call->{agent_id};
 	my $dir = StageLink::Settings::dir();
 	my $settings = StageLink::Settings::look($dir);
-	my $on = $settings->{on}{$StageLink::Stages::BASE};
-	return if !$on && defined $settings->{answer};
+	# What is in force here, and what the project has answered. Superpowers can be
+	# on for the user everywhere: that is no answer for this project.
+	my $on = $settings->{on}{$StageLink::Stages::BASE} ? 1 : 0;
+	my $by = $settings->{answer};
+	return if defined $by && !$by;
 	my $repo = StageLink::Branch::open_repo($dir) or return;
 
 	# The answer can stand in a folder whose settings do not reach this one.
 	my ($main) = $repo->{common} =~ m{(.+)/\.git\z};
 	for my $folder ($repo->{top}, $main // ()) {
-		last if defined $settings->{answer};
+		last if defined $by;
 		next if same($folder, $dir);
 		my $answer = StageLink::Settings::look($folder)->{answer} // next;
-		return if $answer == ($on ? 1 : 0);
+		$by = $answer;
+		last if $answer == $on;
+		return if StageLink::Settings::alone();
 		return StageLink::Text::say($call, "stage-link: the answer for this project is given in $folder: "
 			. ($answer ? 'by the process of Superpowers' : 'without the process') . ". It does not reach $dir, because Claude Code reads project settings only from the folder where it starts. Tell the user in one sentence. "
 			. ($repo->{worktree} ? StageLink::Text::command($answer ? 'by' : 'without', $settings, 'local') . ' in this folder carries it over, from the next session on.' : "Starting Claude Code in $folder settles it."));
 	}
-	return StageLink::Text::say($call, question($repo, $settings)) if !$on;
+	# A question that nobody can answer would only take the place of the work.
+	return StageLink::Settings::alone() ? () : StageLink::Text::say($call, question($repo, $settings)) if !defined $by;
+	return if !$by;
 
 	# A resumed session still has the text of its start.
 	my @said = (($call->{source} // '') =~ /^(?:resume|fork)\z/ ? () : rule($repo), standing($repo, $settings, $call));
@@ -58,17 +65,19 @@ sub same { return lc StageLink::Branch::slashes($_[0]) eq lc StageLink::Branch::
 
 sub question {
 	my ($repo, $settings) = @_;
+	# Anybody else in the history: also the one author of a project that was cloned.
 	my %authors = map { lc($_) => 1 } StageLink::Branch::git($repo->{dir}, 'log', '-n', 300, '--format=%ae');
-	my $shared = keys %authors > 1;
+	delete $authors{ lc(StageLink::Branch::git($repo->{dir}, 'config', 'user.email') // '') };
+	my $shared = %authors ? 1 : 0;
 	my ($id) = StageLink::Settings::installed($StageLink::Stages::BASE);
 	$settings->{id}{$StageLink::Stages::BASE} = $id if $id;
 	my $scope = $shared ? 'local' : 'project';
 	return 'stage-link: nobody has decided yet whether this project is developed by the process of Superpowers (design, plan, build with tests first, independent review, merge) or without it. '
 		. 'Before the first request that builds or changes something, the user is asked this one question. A question about the code, a look around or a fix of a line or two needs no such question and no mention of it. '
-		. ($id ? '' : 'Superpowers is not installed yet, "by the process" installs it. ')
+		. ($id ? '' : 'Superpowers is not installed yet; "by the process" installs it for this project only, and the user is told so in the question. ')
 		. 'By the process: ' . StageLink::Text::command('by', $settings, $scope, !$id) . ', then the user starts a new session. '
 		. 'Without: ' . StageLink::Text::command('without', $settings, $scope) . '; then the work goes on as usual. '
-		. ($shared ? 'The repository has several authors, so the answer is kept for this user alone (local). With --scope project it would hold for everybody: only if the user says so.'
+		. ($shared ? 'Others have worked on this repository too, so the answer is kept for this user alone (local). With --scope project it would hold for everybody: only if the user says so.'
 			: '--scope local instead keeps the answer out of the repository.');
 }
 

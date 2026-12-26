@@ -23,6 +23,12 @@ subtest 'the one question' => sub {
 	my $dir = repo(superpowers => undef);
 	my $text = start($dir);
 	like($text, qr/nobody has decided yet/, 'is asked when the project has no answer, also when the user has the plugin switched off everywhere');
+	unlike($text, qr/plugin install/, 'nothing is installed twice');
+	for my $alone (['CLAUDE_CODE_ENTRYPOINT', 'sdk-cli'], ['CLAUDE_CODE_ENTRYPOINT', 'sdk-ts'], ['CLAUDE_CODE_ENTRYPOINT', 'sdk-py'], ['CI', 'true']) {
+		local $ENV{ $alone->[0] } = $alone->[1];
+		is(start($dir), '', "nobody can answer: @$alone");
+	}
+	{ local $ENV{CLAUDE_CODE_ENTRYPOINT} = 'cli'; like(start($dir), qr/nobody has decided/, 'a session in the terminal') }
 	like($text, qr/By the process: `claude plugin enable superpowers\@market --scope project`, then the user starts a new session/, 'by the process');
 	# "disable" alone writes nothing for a plugin that is off already.
 	like($text, qr/Without: `claude plugin enable superpowers\@market --scope project && claude plugin disable superpowers\@market --scope project`/, 'without');
@@ -31,8 +37,17 @@ subtest 'the one question' => sub {
 
 	git($dir, '-c', 'user.email=other@example.com', 'commit', '-q', '--allow-empty', '-m', 'By another author');
 	$text = start($dir);
-	like($text, qr/several authors/, 'a shared repository');
+	like($text, qr/Others have worked on this repository/, 'a shared repository');
 	unlike($text, qr/superpowers\@market --scope project/, 'keeps the answer local');
+	my $cloned = repo(superpowers => undef);
+	git($cloned, 'config', 'user.email', 'me@example.com');
+	like(start($cloned), qr/enable superpowers\@market --scope local/, 'so does one whose only author is somebody else');
+
+	settings('', 'settings', superpowers => 1);
+	$text = start(repo(superpowers => undef));
+	like($text, qr/nobody has decided yet.*By the process: `claude plugin disable superpowers\@market --scope project && claude plugin enable superpowers\@market --scope project`/, 'Superpowers on for the user everywhere is no answer; "enable" alone would write nothing');
+	like($text, qr/Without: `claude plugin disable superpowers\@market --scope project`;/, 'and "without" is one command');
+	settings('', 'settings', superpowers => 0);
 
 	settings($dir, 'settings.local', superpowers => 0);
 	is(start($dir), '', 'after "without" there is nothing');
@@ -48,7 +63,7 @@ subtest 'the one question' => sub {
 
 	unlink $installed;
 	settings('', 'settings');
-	like(start(repo(superpowers => undef)), qr/not installed yet.*`claude plugin install superpowers\@$StageLink::Stages::MARKET && claude plugin enable superpowers\@$StageLink::Stages::MARKET --scope project`/, 'not installed: it says so');
+	like(start(repo(superpowers => undef)), qr/not installed yet.*for this project only.*`claude plugin install superpowers\@$StageLink::Stages::MARKET --scope project && claude plugin enable superpowers\@$StageLink::Stages::MARKET --scope project`/, 'not installed: only for this project, as an install without a scope writes into the settings of the user');
 	mkdir "$HOME/plain";
 	is(start("$HOME/plain"), '', 'outside git');
 	is_deeply(hook('start', $dir, cwd => undef), {}, 'a strange call stops nothing');
@@ -63,6 +78,7 @@ subtest 'an answer that does not reach this folder' => sub {
 	settings($dir, 'settings.local', superpowers => 0);
 	is(start("$dir tree"), '', 'nothing when it would change nothing');
 	settings('', 'settings', superpowers => 1);
+	{ local $ENV{CLAUDE_CODE_ENTRYPOINT} = 'sdk-cli'; is(start("$dir tree"), '', 'nor when nobody reads it') }
 	like(start("$dir tree"), qr/without the process/, 'but it is said when Superpowers is on here against the answer');
 	settings('', 'settings');
 };
@@ -80,7 +96,7 @@ subtest 'where the branch stands' => sub {
 	told($dir, 'superpowers:executing-plans');
 	commit_file($dir, 'cart.js', "1\n");
 	write_file("$dir/.superpowers/sdd/cart/progress.md", "# Ledger\nTask 1: complete (x)\n");
-	like(state_of($dir), qr/tasks complete: 1 of 2; begun: build;.*To go on with: superpowers:subagent-driven-development/s, 'a build that broke off goes on');
+	like(state_of($dir), qr/begun: build|unfinished: build \(ledger .*tasks complete: 1 of 2\).*To go on with: superpowers:subagent-driven-development/s, 'a build that broke off goes on');
 	write_file("$dir/.superpowers/sdd/cart/progress.md", "# Ledger\nTask 1: complete (x)\nTask 2: complete (y)\n");
 	for my $source (qw(startup resume compact clear)) {
 		my $text = state_of($dir, source => $source);
@@ -103,7 +119,7 @@ subtest 'what began before the branch' => sub {
 	is(state_of($dir, session_id => 's2'), '', 'not for another one');
 	git($dir, 'checkout', '-q', '-b', 'cart');
 	commit_file($dir, 'cart.js', "1\n" x 100);
-	commit_file($dir, 'docs/plans/cart.md', "superpowers:executing-plans\n");
+	commit_file($dir, 'docs/plans/cart.md', "superpowers:executing-plans\n\n### Task 1\n");
 	like(state_of($dir), qr/done: design, plan/, 'goes with the branch made from there');
 	git($dir, 'checkout', '-q', 'main');
 	commit_file($dir, 'other.js', "1\n");

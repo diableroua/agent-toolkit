@@ -45,13 +45,33 @@ sub look {
 # The folder whose settings hold for the session.
 sub dir { (my $dir = $ENV{CLAUDE_PROJECT_DIR} // '.') =~ s{\\}{/}g; return $dir }
 
-# The settings, if the process is on here.
-sub on {
-	my $dir = shift // dir();
+# The settings for a folder, if its repository is developed by the process. The
+# project of the session does not count: a command can work in another one. The
+# answer stands in the folder, one above it up to the top of the repository, or
+# the main checkout of a worktree. Starts no git, as most calls end here.
+sub of {
+	my ($dir) = @_;
 	return if ($ENV{STAGE_LINK} // '') eq 'off';
-	my $settings = look($dir);
-	return $settings->{on}{$StageLink::Stages::BASE} ? $settings : undef;
+	($dir = $dir) =~ s{\\}{/}g;
+	$dir =~ s{(?<=.)/+\z}{};
+	my @folders = $dir;
+	while (!-e "$folders[-1]/.git") {
+		push @folders, $folders[-1] =~ m{(.*[^/:])/[^/]+\z} ? $1 : return;
+	}
+	my ($main) = read_file("$folders[-1]/.git") =~ m{^gitdir:\s*(.+)/\.git/worktrees/};
+	push @folders, $main =~ m{^(?:/|[A-Za-z]:)} ? $main : "$folders[-1]/$main" if defined $main;
+	# The settings of the user are no answer, also when the home folder is a repository.
+	for my $settings (map { look($_) } grep { lc "$_/.claude" ne lc home() } @folders) {
+		next if !defined $settings->{answer};
+		return $settings->{answer} ? $settings : undef;
+	}
+	return;
 }
+
+# Whether nobody can answer a question: "claude -p" and programs of the Agent
+# SDK start sessions as sdk-cli, sdk-ts and sdk-py. Hosts with a person before
+# them give names of their own. A hook gets no better sign than this one.
+sub alone { return ($ENV{CLAUDE_CODE_ENTRYPOINT} // '') =~ /^sdk-|github-action/ || ($ENV{CI} // '') =~ /^(?:true|1)\z/i }
 
 # The id and version of an installed plugin, from a file that Claude Code does
 # not document: when it cannot be read, nothing is known and nothing is said.

@@ -17,14 +17,11 @@ local $SIG{__WARN__} = sub { };
 my $input = do { local $/; <STDIN> } // '';
 # Cheap looks first: most turns end with a question or are a pause.
 exit 0 if $input =~ /"stop_hook_active"\s*:\s*true|"agent_id"/;
-my $settings = StageLink::Settings::on() or exit 0;
 eval { main(); 1 };
 exit 0;
 
 sub main {
 	require JSON::PP;
-	require StageLink::Branch;
-	require StageLink::Text;
 	my $call = JSON::PP->new->utf8->decode($input);
 	return if @{ $call->{background_tasks} || [] };
 	my $message = $call->{last_assistant_message} // return;
@@ -32,6 +29,9 @@ sub main {
 	return if $message =~ /[?\x{FF1F}\x{061F}\x{037E}]/;
 	my $cwd = $call->{cwd} // '.';
 	utf8::encode($cwd);
+	my $settings = StageLink::Settings::of($cwd) or return;
+	require StageLink::Branch;
+	require StageLink::Text;
 	my $repo = StageLink::Branch::open_repo($cwd) or return;
 	my ($dir, $branch) = @$repo{qw(dir branch)};
 	return if $branch eq '' || $branch eq $repo->{default};
