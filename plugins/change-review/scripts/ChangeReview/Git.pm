@@ -9,7 +9,7 @@ use File::Copy ();
 use File::Spec ();
 use File::Temp ();
 
-our @EXPORT_OK = qw(git git_ok lines default_branch native slashes
+our @EXPORT_OK = qw(git git_ok lines default_branch native slashes shown_name
 	worktree_tree read_reviews add_review uncovered);
 
 my @USUAL = ('main', 'master', 'trunk');
@@ -33,6 +33,18 @@ sub slashes {
 	my ($path) = @_;
 	$path =~ s{\\}{/}g;
 	return $path;
+}
+
+# The name of a file for a text. With control characters, line ends among them,
+# it stands in quotes as git writes it: else it could add lines of its own.
+sub shown_name {
+	my ($name) = @_;
+	my $control = qr/[\x00-\x1f\x7f]|\xc2[\x80-\x9f]|\xe2\x80[\xa8\xa9]/;
+	return $name if $name !~ $control;
+	$name =~ s/(["\\])/\\$1/g;
+	$name =~ s/\n/\\n/g;
+	$name =~ s/($control)/join '', map { sprintf '\\%03o', ord } split m{}, $1/ge;
+	return "\"$name\"";
 }
 
 # Runs git in a directory. Returns its output, or undef when it failed.

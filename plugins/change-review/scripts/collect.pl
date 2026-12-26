@@ -4,11 +4,14 @@
 # one for the code reviewer, without a word of the author, and one for the
 # request checker. Prints what the main session needs, the prompts included.
 #
-#   collect.pl [--session ID] [--out DIR] [TARGET]
+#   collect.pl [--session ID] [--out DIR] [--spec FILE]... [TARGET]
 #   collect.pl [--out DIR] --fixes REVIEW_DIR
 #
 # TARGET: nothing (current branch), "uncommitted", A..B, a branch or commit,
 # a pull request number or URL.
+#
+# --spec names a spec or a plan that the change was made for. Those with a usual
+# name are found without it.
 
 use strict;
 use warnings;
@@ -20,7 +23,7 @@ use File::Temp ();
 use POSIX ();
 use ChangeReview::Copy ();
 use ChangeReview::Project ();
-use ChangeReview::Git qw(git git_ok lines default_branch native slashes worktree_tree);
+use ChangeReview::Git qw(git git_ok lines default_branch native slashes shown_name worktree_tree);
 use ChangeReview::Transcripts ();
 
 umask 077;
@@ -34,11 +37,18 @@ my $GENERATED = qr{(?:^|/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|
 	|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock|go\.sum|flake\.lock)\z
 	|\.min\.(?:js|css)\z|\.(?:js|css)\.map\z}x;
 
-my %opt;
+# Documents that say what is wanted. Many projects keep one plan per task: then
+# only those that belong to the change are named.
+my $DOCUMENT = qr{\.(?:md|mdx|rst|adoc)\z}i;
+my $SPEC = qr{(?:^|/)(?:\.?(?:specs|plans)/|(?:[^/]*[-_. ])?(?:specs?|specification|requirements|prd|plans?)[-_. ][^/]*\z)}i;
+my $MANY_SPECS = 5;
+
+my %opt = (spec => []);
 my @rest;
 while (@ARGV) {
 	my $arg = shift @ARGV;
-	if ($arg =~ /^--(session|out|fixes)\z/) { $opt{$1} = shift @ARGV }
+	if ($arg eq '--spec') { push @{ $opt{spec} }, shift @ARGV // '' }
+	elsif ($arg =~ /^--(session|out|fixes)\z/) { $opt{$1} = shift @ARGV }
 	elsif ($arg =~ /^--/) { fail("unknown option $arg") }
 	else { push @rest, $arg }
 }
@@ -79,6 +89,7 @@ my $request = folder('request');
 for my $name ('change.md', 'diff.patch') {
 	spew("$request/$name", slurp("$review/$name"));
 }
+my @specs;
 my $found = write_request("$request/request.md", $change);
 print_summary();
 exit 0;
@@ -310,7 +321,7 @@ sub give_dependencies {
 	my $walk = ChangeReview::Copy::walk($repo, \@folders);
 	ChangeReview::Project::save("$review.project", ChangeReview::Project::look($repo, \@folders, $walk));
 	if (my @damaged = ChangeReview::Project::damaged_before($walk)) {
-		push @notes, 'BEFORE this review ' . @damaged . " link(s) in the project's dependencies already led into a temporary copy, such as $damaged[0].\n"
+		push @notes, 'BEFORE this review ' . @damaged . " link(s) in the project's dependencies already led into a temporary copy, such as " . shown_name($damaged[0]) . ".\n"
 			. ChangeReview::Project::repair($repo);
 	}
 	$change->{installed} = [];
@@ -377,7 +388,7 @@ sub write_history {
 				$touched{$1}++ if /^\^?([0-9a-f]{39,64})/;
 			}
 		}
-		$text .= "## $item->{path}\n\n";
+		$text .= '## ' . shown_name($item->{path}) . "\n\n";
 		$text .= "Last commits to this file:\n"
 			. (git($repo, 'log', '-5', '--no-show-signature', '--date=short', '--format=- %h %ad %s', $old, '--', $item->{old}) // '');
 		my @most = sort { $touched{$b} <=> $touched{$a} || $a cmp $b } keys %touched;
@@ -426,20 +437,20 @@ sub write_change {
 		. 'Size: ' . $size->{name} . " ($size->{lines} changed lines in $size->{files} files)\n"
 		. "Diff: diff.patch beside this file\n"
 		. ($change->{root} eq $repo ? "This is the project itself: read it, run nothing.\n"
-			: 'Installed dependencies in the copy: ' . (join(', ', @{ $change->{installed} }) || 'none') . "\n")
+			: 'Installed dependencies in the copy: ' . (join(', ', map { shown_name($_) } @{ $change->{installed} }) || 'none') . "\n")
 		. "\n"
 		. "## Changed files\n\nPaths are relative to the code. \"Line\" is where the file starts in diff.patch.\n\n"
 		. "| File | State | + | - | Line |\n| :- | :- | -: | -: | -: |\n";
 	for my $item (@$files) {
 		my $state = $word{ $item->{status} } // 'changed';
-		$state .= " from $item->{old}" if $item->{old} ne $item->{path};
+		$state .= ' from ' . shown_name($item->{old}) if $item->{old} ne $item->{path};
 		$state .= ', binary' if $item->{binary};
 		my $line = $item->{generated} ? 'generated, left out' : $shown->{ $item->{path} };
-		$text .= "| $item->{path} | $state | $item->{added} | $item->{deleted} | $line |\n";
+		$text .= '| ' . shown_name($item->{path}) . " | $state | $item->{added} | $item->{deleted} | $line |\n";
 	}
 	$text .= "\n## Project rules\n\n";
 	my @rules = rule_files($change, $files);
-	$text .= join '', map { "- $_" . ($changed{$_} ? ' (changed by this diff)' : '') . "\n" } @rules;
+	$text .= join '', map { '- ' . shown_name($_) . ($changed{$_} ? ' (changed by this diff)' : '') . "\n" } @rules;
 	$text .= "None found.\n" if !@rules;
 	spew($file, $text);
 }
@@ -454,6 +465,32 @@ sub write_state {
 sub stamp {
 	my @t = gmtime $_[0];
 	return sprintf '%04d-%02d-%02d %02d:%02d UTC', $t[5] + 1900, $t[4] + 1, @t[3, 2, 1];
+}
+
+# The spec and the plan of the project, as far as they belong to this change:
+# named with --spec, or by the user when the diff leaves them as they are, or with
+# a usual name and changed by the diff. The others only when they are few.
+sub specs {
+	my (@messages) = @_;
+	my %changed = map { $_->{path} => 1 } @$files;
+	my $said = join "\n", map { $_->{text} } @messages;
+	utf8::encode($said);
+	my @documents = grep { $_ =~ $DOCUMENT } split /\0/, git($repo, 'ls-tree', '-r', '-z', '--name-only', $change->{tree}) // '';
+	my @odd = map { shown_name($_) } grep { shown_name($_) ne $_ } @documents;
+	push @notes, @odd . " document(s) with control characters in the name are left out, such as $odd[0]." if @odd;
+	@documents = grep { shown_name($_) eq $_ } @documents;
+	my %is = map { $_ => 1 } grep { !$changed{$_} && $said =~ m{(?<![\w./-])(?:\./)?\Q$_\E(?![\w/-])} } @documents;
+	for my $given (@{ $opt{spec} }) {
+		(my $path = $given =~ m{^/} ? native($given) : slashes($given)) =~ s{^(?:\Q$repo\E/|\./)}{};
+		if (length $path && shown_name($path) eq $path && git_ok($repo, 'cat-file', '-e', "$change->{tree}:$path")) { $is{$path} = 1 }
+		else { push @notes, shown_name($given) . " is not among the reviewed files, so the request checker does not get it." }
+	}
+	my @usual = grep { $_ =~ $SPEC && !$is{$_} } @documents;
+	my @others = grep { !$changed{$_} } @usual;
+	$is{$_} = 1 for grep { $changed{$_} } @usual;
+	if (@others <= $MANY_SPECS) { $is{$_} = 1 for @others }
+	else { push @notes, scalar(@others) . ' more documents look like a spec or a plan. The request checker is not told of them: name the right one with --spec.' }
+	return map { $_ . ($changed{$_} ? ' (changed by this diff)' : '') } sort keys %is;
 }
 
 sub write_request {
@@ -488,6 +525,8 @@ sub write_request {
 		utf8::encode($part);
 		$text .= $part;
 	}
+	@specs = specs(@{ $found->{earlier} }, @{ $found->{messages} });
+	$text .= "## Spec or plan in the project\n\nBelow the user's own words. Paths are relative to the code.\n\n" . join('', map { "- $_\n" } @specs) . "\n" if @specs;
 	if (my $pr = $change->{pr}) {
 		my $part = "## Pull request description, written by the author of the change\n\n$pr->{title}\n\n" . ($pr->{body} // '') . "\n";
 		utf8::encode($part);
@@ -511,6 +550,7 @@ sub print_summary {
 	my $messages = @{ $found->{messages} };
 	print $messages ? "Request: $messages message(s) of the user\n"
 		: "Request: NONE FOUND in $found->{files} transcript(s)\n";
+	print 'Spec or plan: ', join(', ', @specs), "\n" if @specs;
 	print "Pull request: $change->{pr}{url}\n" if $change->{pr};
 	print_notes();
 	# One reader loses the thread in a large change: two divide the attention.

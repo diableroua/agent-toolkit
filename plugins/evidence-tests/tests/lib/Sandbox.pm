@@ -11,7 +11,7 @@ use File::Path qw(make_path);
 use File::Temp ();
 use Time::HiRes qw(time sleep);
 
-our @EXPORT = qw(write_file read_file project mutant start run mutate wait_for leftovers other_name $WINDOWS $SCRIPT $LIMIT $CHECK $top $data);
+our @EXPORT = qw(write_file read_file project mutant start run mutate wait_for leftovers other_name repo git proof $WINDOWS $SCRIPT $LIMIT $CHECK $top $data);
 
 our $WINDOWS = $^O =~ /cygwin|msys/;
 our $SCRIPT = Cwd::abs_path(dirname(__FILE__) . '/../../scripts/mutate.pl');
@@ -45,6 +45,41 @@ sub project {
 	write_file("$dir/limit.pl", $text // $LIMIT);
 	write_file("$dir/check.pl", $CHECK);
 	return $dir;
+}
+
+# The same as a git repository with a commit on main, on a branch "limit" that
+# has a commit of its own.
+$ENV{GIT_CONFIG_NOSYSTEM} = 1;
+$ENV{GIT_CONFIG_GLOBAL} = "$top/gitconfig";
+write_file("$top/gitconfig", "[user]\n\tname = Test\n\temail = test\@example.com\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n");
+sub repo {
+	my $dir = project();
+	rmdir "$dir/.git";
+	write_file("$dir/.gitignore", "input\nsaid\n");
+	git($dir, 'init', '-q');
+	git($dir, 'add', '-A');
+	git($dir, 'commit', '-q', '-m', 'Start');
+	git($dir, 'checkout', '-q', '-b', 'limit');
+	write_file("$dir/notes.md", "The tenth is allowed.\n");
+	git($dir, 'add', '-A');
+	git($dir, 'commit', '-q', '-m', 'Notes');
+	return $dir;
+}
+
+sub git {
+	my ($dir, @args) = @_;
+	open my $pipe, '-|', 'git', '-C', $dir, @args or die "git: $!";
+	local $/;
+	my $out = <$pipe> // '';
+	close $pipe or die "git @args failed\n";
+	return $out =~ s/\s+\z//r;
+}
+
+# Runs proof.pl.
+sub proof {
+	my ($dir, $input, @args) = @_;
+	local $SCRIPT = $SCRIPT =~ s/mutate\.pl\z/proof.pl/r;
+	return run($dir, $input, @args);
 }
 
 sub mutant {

@@ -112,12 +112,15 @@ subtest 'stopped by a request' => sub {
 	};
 	my $input = $from->($dir);
 	my $pid = hanging($dir, 60);
-	my $still = sub { is(read_file("$dir/limit.pl") =~ /< 10/ ? 'at work' : 'ended', 'at work', $_[0]) };
-	my ($out) = run($top, '', '--recover');
+	# A run that was asked to stop may still take a moment to do it.
+	my $still = sub { is(read_file("$dir/limit.pl") !~ /< 10/ ? 'ended' : (my @asked = glob "'$data/running'/*/stop") ? 'asked to stop' : 'at work', 'at work', $_[0]) };
+	my ($out) = run($dir, '', '--recover');
 	like($out, qr/^A mutation run is still at work on .*limit\.pl\./, 'without --stop it is only named');
+	run($top, '', '--recover', '--stop', '--wait', 0.2);
+	$still->('from another folder --stop does not stop it: there it belongs to somebody else');
 	{
 		local $ENV{CLAUDE_CODE_SESSION_ID} = 'two';
-		run($top, '', '--recover', '--stop', '--wait', 0.2);
+		run($dir, '', '--recover', '--stop', '--wait', 0.2);
 		$still->('another session does not stop it');
 	}
 	write_file($history, 'perl mutate.pl --file other.pl');
@@ -151,7 +154,7 @@ subtest 'stopped by a request' => sub {
 	for my $how (['--hook', 'Interrupt'], ['--hook', 'SessionEnd'], []) {
 		$dir = project();
 		$pid = hanging($dir);
-		run($top, '{}', '--recover', '--stop', @$how);
+		run(@$how ? $top : $dir, '{}', '--recover', '--stop', @$how);
 		is(read_file("$dir/limit.pl"), $LIMIT, "@$how: stopped, the file is as it was");
 		waitpid $pid, 0;
 	}
@@ -165,7 +168,7 @@ subtest 'stopped by a request' => sub {
 	delete $ENV{CLAUDE_CODE_SESSION_ID};
 	$dir = project();
 	$pid = hanging($dir);
-	run($top, '', '--recover', '--stop');
+	run($dir, '', '--recover', '--stop');
 	is(read_file("$dir/limit.pl"), $LIMIT, 'nor does --stop by hand, outside of any session');
 	waitpid $pid, 0;
 
