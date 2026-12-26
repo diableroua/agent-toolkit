@@ -7,12 +7,10 @@
 
 use strict;
 use warnings;
-use FindBin ();
-use lib $FindBin::Bin;
-use StageLink::Branch ();
+BEGIN { unshift @INC, $0 =~ m{(.*)[/\\]} ? $1 : '.' }
 use StageLink::Settings ();
+use StageLink::Branch ();
 use StageLink::Stages ();
-use StageLink::Text ();
 
 my ($do, @args) = @ARGV;
 $do //= '';

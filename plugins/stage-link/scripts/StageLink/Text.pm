@@ -4,19 +4,10 @@ package StageLink::Text;
 
 use strict;
 use warnings;
-use FindBin ();
 use JSON::PP ();
 use StageLink::Branch ();
 use StageLink::Settings ();
 use StageLink::Stages ();
-
-# The folder whose settings hold for the session.
-sub project_dir {
-	my ($call) = @_;
-	my $dir = $ENV{CLAUDE_PROJECT_DIR} // $call->{cwd} // '.';
-	utf8::encode($dir) if utf8::is_utf8($dir);
-	return StageLink::Branch::slashes($dir);
-}
 
 # Texts are bytes everywhere, so JSON::PP must not encode them once more.
 sub say {
@@ -29,7 +20,7 @@ sub say {
 
 # The script for Claude, with a path that Claude's shells understand.
 sub script {
-	my $root = StageLink::Branch::slashes($ENV{CLAUDE_PLUGIN_ROOT} // "$FindBin::Bin/..");
+	my $root = StageLink::Branch::slashes($ENV{CLAUDE_PLUGIN_ROOT} // __FILE__ =~ m{(.+)[/\\]scripts[/\\]} && $1);
 	return "perl \"$root/scripts/stage.pl\"";
 }
 

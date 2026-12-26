@@ -9,8 +9,8 @@
 use strict;
 use warnings;
 no warnings 'once';
-use FindBin ();
-use lib $FindBin::Bin;
+BEGIN { unshift @INC, $0 =~ m{(.*)[/\\]} ? $1 : '.' }
+use StageLink::Settings ();
 
 local $SIG{__WARN__} = sub { };
 exit 0 if ($ENV{STAGE_LINK} // '') eq 'off';
@@ -20,11 +20,10 @@ exit 0;
 sub main {
 	require JSON::PP;
 	require StageLink::Branch;
-	require StageLink::Settings;
 	require StageLink::Text;
 	my $call = JSON::PP->new->utf8->decode(do { local $/; <STDIN> });
 	return if $call->{agent_id};
-	my $dir = StageLink::Text::project_dir($call);
+	my $dir = StageLink::Settings::dir();
 	my $settings = StageLink::Settings::look($dir);
 	my $on = $settings->{on}{$StageLink::Stages::BASE};
 	return if !$on && defined $settings->{answer};

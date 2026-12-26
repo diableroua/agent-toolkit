@@ -8,6 +8,7 @@ package StageLink::Stages;
 #   plugin      who does it, and skills: how to call it (the first is the usual one)
 #   needed      always | large (not for a small change) | marked (only for tasks
 #               that the plan marks) | milestone (not part of a single branch)
+#   ends        yes: it ends with the user's yes, not by itself
 #   why, proof  for people: when it is needed, and what shows that it was done
 #   record      the results that the plugin keeps in the common git directory, and
 #               whether "every" commit needs a passed one or "any" is enough
@@ -43,7 +44,7 @@ our @RIVALS = qw(sdd tdd sadd review reflexion);
 
 our @LIST = (
 	{
-		id => 'design', plugin => 'superpowers', skills => ['brainstorming'], needed => 'large',
+		id => 'design', plugin => 'superpowers', skills => ['brainstorming'], needed => 'large', ends => 'yes',
 		why => 'every change that is not small', proof => 'a design or spec changed on the branch, or named by the plan',
 		says => [
 			'{default} gets no commit without the user\'s yes: a task branch exists before the design document is committed. Commits on it need no question.',
@@ -52,7 +53,7 @@ our @LIST = (
 		],
 	},
 	{
-		id => 'plan', plugin => 'superpowers', skills => ['writing-plans'], needed => 'large',
+		id => 'plan', plugin => 'superpowers', skills => ['writing-plans'], needed => 'large', ends => 'yes',
 		why => 'every change that is not small', proof => 'a plan on the branch',
 		says => [
 			'The plan is committed on the task branch.',

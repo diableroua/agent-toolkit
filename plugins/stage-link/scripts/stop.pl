@@ -10,24 +10,26 @@
 use strict;
 use warnings;
 no warnings 'once';
-use FindBin ();
-use lib $FindBin::Bin;
+BEGIN { unshift @INC, $0 =~ m{(.*)[/\\]} ? $1 : '.' }
+use StageLink::Settings ();
 
 local $SIG{__WARN__} = sub { };
+my $input = do { local $/; <STDIN> } // '';
+# Cheap looks first: most turns end with a question or are a pause.
+exit 0 if $input =~ /"stop_hook_active"\s*:\s*true|"agent_id"/;
+my $settings = StageLink::Settings::on() or exit 0;
 eval { main(); 1 };
 exit 0;
 
 sub main {
 	require JSON::PP;
 	require StageLink::Branch;
-	require StageLink::Settings;
 	require StageLink::Text;
-	my $call = JSON::PP->new->utf8->decode(do { local $/; <STDIN> });
-	return if $call->{stop_hook_active} || $call->{agent_id} || @{ $call->{background_tasks} || [] };
+	my $call = JSON::PP->new->utf8->decode($input);
+	return if @{ $call->{background_tasks} || [] };
 	my $message = $call->{last_assistant_message} // return;
 	# Question marks of other scripts too.
 	return if $message =~ /[?\x{FF1F}\x{061F}\x{037E}]/;
-	my $settings = StageLink::Settings::on(StageLink::Text::project_dir($call)) or return;
 	my $cwd = $call->{cwd} // '.';
 	utf8::encode($cwd);
 	my $repo = StageLink::Branch::open_repo($cwd) or return;
@@ -43,5 +45,9 @@ sub main {
 	return if StageLink::Branch::git($dir, 'status', '--porcelain');
 	StageLink::Branch::note($repo, $call->{session_id}, $tip, $next->{id}, 'reminded');
 	my $skill = (StageLink::Stages::skills($next))[0];
-	StageLink::Text::say($call, "stage-link: the turn ends, and the next stage of branch $branch, $next->{id} ($skill), was neither begun nor offered. It begins now. Only if the user has said to stop here, one sentence names it instead.");
+	# The stage before it: a design or plan is not over without the user's yes.
+	my ($before) = grep { $look->{done}{ $_->{id} } || $look->{begun}{ $_->{id} } } reverse @StageLink::Stages::LIST;
+	StageLink::Text::say($call, "stage-link: the turn ends, and the next stage of branch $branch, $next->{id} ($skill), was neither begun nor offered. "
+		. ($before && $before->{ends} ? "If the user has not said yes to the $before->{id} yet, ask for it now; with the yes it begins." : 'It begins now.')
+		. ' Only if the user has said to stop here, one sentence names it instead.');
 }

@@ -20,7 +20,7 @@ sub feature {
 
 subtest 'reminds once' => sub {
 	my $dir = feature();
-	like(stop($dir, 'The cart is built.'), qr/next stage of branch cart, review \(change-review:review\), was neither begun nor offered/, 'after the build, of the review');
+	like(stop($dir, 'The cart is built.'), qr/next stage of branch cart, review \(change-review:review\), was neither begun nor offered\. It begins now/, 'after the build, of the review');
 	is(stop($dir, 'The cart is built.'), '', 'not twice');
 	reviewed($dir, 'passed', 'main', 'cart');
 	like(stop($dir, 'The review found nothing.'), qr/merge \(superpowers:finishing-a-development-branch\)/, 'after the review, of the merge');
@@ -58,9 +58,9 @@ subtest 'between design and build' => sub {
 	my $dir = repo();
 	git($dir, 'checkout', '-q', '-b', 'cart');
 	commit_file($dir, 'docs/specs/cart-design.md', "Design\n" x 70);
-	like(stop($dir, 'The design is approved and committed.'), qr/plan \(superpowers:writing-plans\)/, 'the plan is next');
+	like(stop($dir, 'The design is approved and committed.'), qr/plan \(superpowers:writing-plans\).*has not said yes to the design yet, ask/, 'the plan is next, after a yes');
 	commit_file($dir, 'docs/plans/cart.md', plan_text());
-	like(stop($dir, 'The plan is committed.'), qr/build \(superpowers:subagent-driven-development\)/, 'then the build');
+	like(stop($dir, 'The plan is committed.'), qr/build \(superpowers:subagent-driven-development\).*has not said yes to the plan yet, ask/, 'then the build, after a yes');
 };
 
 done_testing();

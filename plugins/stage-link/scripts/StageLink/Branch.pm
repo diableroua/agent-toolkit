@@ -7,9 +7,9 @@ package StageLink::Branch;
 
 use strict;
 use warnings;
-use File::Basename qw(dirname);
-use File::Spec ();
 use StageLink::Stages ();
+
+use constant NOWHERE => $^O eq 'MSWin32' ? 'NUL' : '/dev/null';
 
 my @USUAL = ('main', 'master', 'trunk');
 
@@ -21,7 +21,7 @@ sub git {
 	local $ENV{GIT_OPTIONAL_LOCKS} = 0;
 	local $ENV{LC_ALL} = 'C';
 	open my $saved, '>&', \*STDERR or return;
-	open STDERR, '>', File::Spec->devnull or return;
+	open STDERR, '>', NOWHERE or return;
 	my $pid = open my $pipe, '-|', 'git', '-C', $dir, '-c', 'core.quotepath=off', @args;
 	open STDERR, '>&', $saved;
 	return if !$pid;
@@ -46,7 +46,7 @@ sub open_repo {
 	my ($default) = ($ref{'refs/remotes/origin/HEAD'} // '') =~ m{^refs/remotes/origin/(.+)};
 	($default) = grep { exists $ref{"refs/heads/$_"} || exists $ref{"refs/remotes/origin/$_"} } @USUAL if !defined $default;
 	return { dir => $dir, top => $top, common => $common, branch => $branch, default => $default // $branch,
-		worktree => (dirname($common) ne $top ? 1 : 0) };
+		worktree => ($common ne "$top/.git" ? 1 : 0) };
 }
 
 sub record_file { return "$_[0]{common}/stage-link/stages.tsv" }

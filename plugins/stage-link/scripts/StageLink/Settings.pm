@@ -42,9 +42,12 @@ sub look {
 	};
 }
 
-# The process is on here.
+# The folder whose settings hold for the session.
+sub dir { (my $dir = $ENV{CLAUDE_PROJECT_DIR} // '.') =~ s{\\}{/}g; return $dir }
+
+# The settings, if the process is on here.
 sub on {
-	my ($dir) = @_;
+	my $dir = shift // dir();
 	return if ($ENV{STAGE_LINK} // '') eq 'off';
 	my $settings = look($dir);
 	return $settings->{on}{$StageLink::Stages::BASE} ? $settings : undef;

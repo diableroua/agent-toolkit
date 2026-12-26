@@ -15,8 +15,8 @@
 use strict;
 use warnings;
 no warnings 'once';
-use FindBin ();
-use lib $FindBin::Bin;
+BEGIN { unshift @INC, $0 =~ m{(.*)[/\\]} ? $1 : '.' }
+use StageLink::Settings ();
 
 local $SIG{__WARN__} = sub { };
 my $part = shift @ARGV // '';
@@ -24,18 +24,16 @@ my $input = do { local $/; <STDIN> } // '';
 # A cheap look first: most commands have nothing to do with this.
 my %looks = (git => qr/merge|push|worktree|clean/, gh => qr/merge/, perl => qr/stage\.pl/, rm => qr/./, agent => $input =~ /Senior/ ? qr/./ : qr/(?!)/);
 exit 0 if $input !~ ($looks{$part} // exit 0);
+my $settings = StageLink::Settings::on() or exit 0;
+my $call;
 eval { main(); 1 };
 exit 0;
-
-my ($call, $settings);
 
 sub main {
 	require JSON::PP;
 	require StageLink::Branch;
-	require StageLink::Settings;
 	require StageLink::Text;
 	$call = JSON::PP->new->utf8->decode($input);
-	$settings = StageLink::Settings::on(StageLink::Text::project_dir($call)) or return;
 	return reviewer() if $part eq 'agent';
 	my $command = $call->{tool_input}{command} // return;
 	utf8::encode($command);
@@ -184,7 +182,7 @@ sub pull_request {
 		local $SIG{ALRM} = sub { die "timeout\n" };
 		alarm 8;
 		open my $saved, '>&', \*STDERR;
-		open STDERR, '>', File::Spec->devnull;
+		open STDERR, '>', StageLink::Branch::NOWHERE();
 		chdir $dir;
 		open my $pipe, '-|', 'gh', 'pr', 'view', $name // (), '--json', 'headRefOid,headRefName,baseRefName', '--jq', '[.headRefOid,.headRefName,.baseRefName]|join(" ")';
 		$out = <$pipe>;

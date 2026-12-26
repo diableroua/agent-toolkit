@@ -8,23 +8,21 @@
 use strict;
 use warnings;
 no warnings 'once';
-use FindBin ();
-use lib $FindBin::Bin;
+BEGIN { unshift @INC, $0 =~ m{(.*)[/\\]} ? $1 : '.' }
+use StageLink::Settings ();
 
 local $SIG{__WARN__} = sub { };
+my $settings = StageLink::Settings::on() or exit 0;
 eval { main(); 1 };
 exit 0;
 
 sub main {
 	require JSON::PP;
-	require StageLink::Stages;
 	my $call = JSON::PP->new->utf8->decode(do { local $/; <STDIN> });
 	my $name = $call->{tool_input}{skill} // $call->{command_name} // return;
 	my $stage = StageLink::Stages::of_skill($name) or return;
 	require StageLink::Branch;
-	require StageLink::Settings;
 	require StageLink::Text;
-	my $settings = StageLink::Settings::on(StageLink::Text::project_dir($call)) or return;
 	my $cwd = $call->{cwd} // '.';
 	utf8::encode($cwd);
 	my $repo = StageLink::Branch::open_repo($cwd) or return;
