@@ -58,7 +58,7 @@ subtest 'nothing outside the project is read without a question' => sub {
 		command => 'perl "' . script('gather.pl') . '" --data "' . data() . "\" --project \"$dir\" $_[0]" } }) };
 	is($asks->($_), '', "inside: $_") for '--list', '--session aaaaaaaa-1 --doc spec.md=2026-03-01 --spec "spec.md"', "--doc \"$dir/spec.md\"", "--doc 'docs/it'\\''s an idea.md'", '--also docs --decisions docs/../spec.md@0123456789 2>&1';
 	for ("--doc $elsewhere/idea.md", "--spec '$elsewhere/idea.md'", "--decisions=$elsewhere/idea.md", '--doc ../elsewhere/idea.md=2026-03-01', '-doc docs/../../elsewhere/idea.md', "--also $elsewhere", '--also /gone/folder',
-		'--doc spec.md --doc "$(echo /etc/passwd)"', '--doc $HOME/x', '--doc `x`', '--doc ~/x', '--doc spec.m[d]', "2>&1 --doc '$elsewhere/idea.md'", '--doc "open', '--session bbbbbbbb-1') {
+		'--doc spec.md --doc "$(echo /etc/passwd)"', '--doc $HOME/x', '--doc `x`', '--doc ~/x', '--doc spec.m[d]', "2>&1 --doc '$elsewhere/idea.md'", '--doc "open', '--session bbbbbbbb-1', '$OPTIONS', '--{doc,doc}=/x', '`x`') {
 		my $out = $asks->($_);
 		is($out ne '' && decode($out)->{hookSpecificOutput}{permissionDecision}, 'ask', "outside or unclear: $_");
 	}
@@ -99,6 +99,8 @@ subtest 'only a blind writer counts' => sub {
 		'it read the folder above' => [qr/outside its folder/, sub { my ($f, $r, @all) = @_; (@all[0 .. 2], reads('t2', "$r/project.md"), $all[3]) }],
 		'it went around' => [qr/outside its folder/, sub { my ($f, $r, @all) = @_; (@all[0 .. 2], reads('t2', "$f/../project.md"), $all[3]) }],
 		'it read the intent of another run' => [qr/outside its folder/, sub { my ($f, $r, @all) = @_; (@all[0 .. 2], reads('t2', "$intent/part-01.md"), $all[3]) }],
+		'it read a folder of the same name in another run' => [qr/outside its folder/, sub { my ($f, $r, @all) = @_; my ($name) = $f =~ m{([^/]+)\z};
+			write_file("$run/$name/part-01.md", 'x'); (@all[0 .. 2], reads('t2', "$run/$name/part-01.md"), $all[3]) }],
 		'it used another tool' => [qr/it used Grep outside/, sub { my ($f, $r, @all) = @_; (@all[0 .. 2], reads('t2', "$f/part-01.md", 'Grep'), $all[3]) }],
 		'it left a part unread' => [qr/it did not read part-01\.md/, sub { my ($f, $r, @all) = @_; @all[0, 3] }],
 		'it could not read a part' => [qr/it did not read part-01\.md/, sub { my ($f, $r, @all) = @_; (@all[0, 1], gives('t1', 'too large', 1), $all[3]) }],

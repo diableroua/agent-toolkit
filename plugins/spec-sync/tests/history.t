@@ -210,6 +210,8 @@ subtest 'a way that the user left' => sub {
 	is($left->(chain(@start, @wrong[0, 1], { %{ calls('05 10:04', 'Read', 'p1') }, id => 'call' }, calls('05 10:04', 'Read', 'p2'), tool('05 10:05', 'x', 'x', id => 'r1', after => 'call'),
 		{ type => 'attachment', timestamp => stamp('05 10:05'), attachment => { type => 'queued_command', commandMode => 'prompt', origin => { kind => 'human' }, prompt => 'Typed meanwhile' } },
 		{ %{ tool('05 10:06', 'x', 'x') }, after => 'call' }, claude('05 10:07', 'Done'), said('05 10:08', 'Go on'))), 0, 'nor calls at the same time');
+	is($left->(chain(@start, @wrong[0, 1], claude('05 10:07', 'Done', id => 'done'), { type => 'attachment', timestamp => stamp('05 10:08'), attachment => {
+		type => 'queued_command', commandMode => 'prompt', origin => { kind => 'human' }, prompt => 'Typed meanwhile' } }, said('05 10:09', 'Go on', after => 'done'))), 0, 'nor a message that was typed during the work');
 	is($left->(chain(@start, said('05 10:02', 'In window one'), claude('05 10:03', 'Yes', id => 'one'), said('05 10:04', 'In window two', after => 'asked'), claude('05 10:05', 'Yes', id => 'two'),
 		said('05 10:06', 'One again', after => 'one'), claude('05 10:07', 'Yes'), said('05 10:08', 'Two again', after => 'two'))), 0, 'nor two windows that write into one session');
 

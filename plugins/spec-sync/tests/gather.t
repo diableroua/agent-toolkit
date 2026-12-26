@@ -54,6 +54,7 @@ subtest 'documents that would change the order of decisions' => sub {
 	$printed = gather($dir, '--doc', 'brief.md=2026-03-01');
 	unlike($printed, qr/after the first message/, 'and settled by its day');
 	like(intent($printed), qr/## D1 .*## M1 /s);
+	unlike(gather($dir, '--doc', 'brief.md=2026-03-06'), qr/after the first message/, 'also when it is a later one');
 
 	commit_file($dir, '08 09:00', 'old-notes.md', join '', map { "Line $_ about dollars and cents\n" } 1 .. 20);
 	unlink "$dir/old-notes.md";
