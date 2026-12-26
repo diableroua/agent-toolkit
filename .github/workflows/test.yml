@@ -25,3 +25,5 @@ jobs:
         shell: bash
       - run: /usr/bin/perl plugins/change-review/tests/run.pl
         shell: bash
+      - run: /usr/bin/perl plugins/spec-sync/tests/run.pl
+        shell: bash

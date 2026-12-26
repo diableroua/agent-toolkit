@@ -17,6 +17,11 @@
 			"name": "evidence-tests",
 			"source": "./plugins/evidence-tests",
 			"description": "Tests that prove something: each one is tied to a stated rule and shown to fail when that rule is broken. Writes them for a change, or audits the ones you have"
+		},
+		{
+			"name": "spec-sync",
+			"source": "./plugins/spec-sync",
+			"description": "At the end of a stage compares what the user wanted, what the documents say and what the project does, settles the differences with the user, records the decisions and writes the final documentation"
 		}
 	]
 }
