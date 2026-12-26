@@ -19,5 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: npm install --global pnpm
         shell: bash
+      - run: /usr/bin/perl plugins/agent-retro/tests/run.pl
+        shell: bash
       - run: /usr/bin/perl plugins/change-review/tests/run.pl
         shell: bash
