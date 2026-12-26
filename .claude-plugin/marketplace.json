@@ -19,6 +19,11 @@
 			"description": "Tests that prove something: each one is tied to a stated rule and shown to fail when that rule is broken. Writes them for a change, or audits the ones you have"
 		},
 		{
+			"name": "spec-sync",
+			"source": "./plugins/spec-sync",
+			"description": "At the end of a stage compares what the user wanted, what the documents say and what the project does, settles the differences with the user, records the decisions and writes the final documentation"
+		},
+		{
 			"name": "stage-link",
 			"source": "./plugins/stage-link",
 			"description": "One process of development from Superpowers and these plugins: names the next stage when one ends, asks before a stage is left out, and shows before a merge what is missing"

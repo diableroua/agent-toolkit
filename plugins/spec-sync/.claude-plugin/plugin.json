@@ -1,0 +1,7 @@
+{
+	"name": "spec-sync",
+	"version": "0.1.0",
+	"description": "At the end of a stage compares what the user wanted, what the documents say and what the project does, settles the differences with the user, records the decisions and writes the final documentation",
+	"author": { "name": "diableroua" },
+	"keywords": ["requirements", "specification", "decisions", "documentation"]
+}
