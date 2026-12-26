@@ -17,7 +17,7 @@ You probably did this work, so you are not its judge: scripts and separate agent
 
 For a small project with a short history this is too much: a plain request to compare the project with the first messages and documents finds the same for a fraction of the cost. Say so, and go on if the user wants an independent judgement.
 
-Run the scripts with the Bash tool exactly as written here, one in a call, with a timeout of five minutes. `SCRIPT NAME` below stands for `perl "${CLAUDE_PLUGIN_ROOT}/scripts/NAME.pl" --data "${CLAUDE_PLUGIN_DATA}" --project "${CLAUDE_PROJECT_DIR}"`.
+Run the scripts with the Bash tool exactly as written here, one in a call, with a timeout of five minutes. `SCRIPT NAME` below stands for `perl "${CLAUDE_PLUGIN_ROOT}/scripts/NAME.pl" --data "${CLAUDE_PLUGIN_DATA}" --project "${CLAUDE_PROJECT_DIR}"`, so `SCRIPT gather --list` is that command with `gather.pl`, and `--list` at its end.
 
 ## 1. Gather
 

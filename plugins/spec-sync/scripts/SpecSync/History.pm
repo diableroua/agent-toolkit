@@ -68,7 +68,7 @@ sub parts {
 # tells the name of the tool that a result belongs to.
 sub message_of {
 	my ($record, $tools) = @_;
-	return if ref $record ne 'HASH' || $record->{isSidechain} || $record->{isMeta} || $record->{isCompactSummary};
+	return if $record->{isMeta} || $record->{isCompactSummary};
 	my $note = $record->{attachment};
 	return if $note && (ref $note ne 'HASH' || ($note->{type} // '') ne 'queued_command'
 		|| $note->{isMeta} || ($note->{commandMode} // 'prompt') ne 'prompt');
@@ -156,7 +156,7 @@ sub shown {
 # The text of an assistant's record, and whether it ended the turn.
 sub spoken {
 	my ($record) = @_;
-	return if ref $record ne 'HASH' || ($record->{type} // '') ne 'assistant' || $record->{isSidechain};
+	return if ($record->{type} // '') ne 'assistant';
 	my $message = $record->{message};
 	return if ref $message ne 'HASH' || ($message->{model} // '') eq '<synthetic>';
 	my $text = text_of($message->{content});
