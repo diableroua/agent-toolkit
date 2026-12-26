@@ -6,6 +6,7 @@ A marketplace of plugins for [Claude Code](https://code.claude.com/docs) that ke
 | :- | :- |
 | [change-review](plugins/change-review/README.md) | Independent review of a change before it is merged |
 | [agent-retro](plugins/agent-retro/README.md) | A look back at the work with agents: its cost, what went wrong more than once, and a few changes worth trying |
+| [evidence-tests](plugins/evidence-tests/README.md) | Tests that are tied to a stated rule and shown to fail when it is broken: writes them, or audits the ones you have |
 | [stage-link](plugins/stage-link/README.md) | One process of development from [Superpowers](https://github.com/obra/superpowers) and these plugins, in the projects that choose it |
 
 ## Install
@@ -14,6 +15,7 @@ A marketplace of plugins for [Claude Code](https://code.claude.com/docs) that ke
 claude plugin marketplace add diableroua/agent-toolkit
 claude plugin install change-review@diableroua-agent-toolkit
 claude plugin install agent-retro@diableroua-agent-toolkit
+claude plugin install evidence-tests@diableroua-agent-toolkit
 claude plugin install stage-link@diableroua-agent-toolkit
 ```
 
@@ -27,6 +29,7 @@ Each plugin is a folder in `plugins/` with its own README and tests, and an entr
 claude plugin validate .
 perl plugins/change-review/tests/run.pl
 perl plugins/agent-retro/tests/run.pl
+perl plugins/evidence-tests/tests/run.pl
 perl plugins/stage-link/tests/run.pl
 ```
 

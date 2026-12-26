@@ -1,0 +1,7 @@
+{
+	"name": "evidence-tests",
+	"version": "0.1.0",
+	"description": "Tests that prove something: each one is tied to a stated rule and shown to fail when that rule is broken. Writes them for a change, or audits the ones you have",
+	"author": { "name": "diableroua" },
+	"keywords": ["testing", "mutation-testing", "test-audit", "flaky-tests"]
+}
