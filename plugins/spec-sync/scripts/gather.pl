@@ -85,7 +85,7 @@ sub document {
 	my $day = $path =~ s/=(\d{4}-\d\d-\d\d)\z// ? moment($1) // die "Not a day: $1\n" : undef;
 	my $commit = $path =~ s/\@([0-9a-f]{7,40})\z// ? $1 : undef;
 	my $file = file_of($path);
-	my %doc = (name => $path, notes => [], given => defined $day);
+	my %doc = (name => $path, file => $file, notes => [], given => defined $day);
 	# What git does not hold is not public with the repository.
 	$doc{private} = 1 if !defined git($project, 'ls-files', '--error-unmatch', '--', $file);
 	my ($version, $time, $changed, $older) = first_version($file, $commit);
@@ -185,7 +185,7 @@ sub write_intent {
 		plan => 'approval of a plan of Claude', refusal => 'words of the user when they refused a call of Claude');
 	my @entries;
 	for my $doc (@documents) {
-		push @entries, { kind => 'D', time => $doc->{time}, title => 'document "' . ($doc->{name} =~ tr/\r\n"//dr) . '"', about => 'document', private => $doc->{private}, body => [
+		push @entries, { kind => 'D', time => $doc->{time}, title => 'document "' . ($doc->{name} =~ tr/\r\n"//dr) . '"', about => 'document', private => $doc->{private}, file => $doc->{file}, body => [
 			$doc->{pdf} ? "Read the file NUMBER.pdf in this folder, at most 20 pages at once.\n" : lines_of('~', mask($doc->{text}))], pdf => $doc->{pdf} };
 	}
 	for my $message (@messages) {
@@ -226,7 +226,7 @@ HEAD
 	};
 	for my $entry (@entries) {
 		my $id = $entry->{kind} . ++$number{ $entry->{kind} };
-		$sources{$id} = { time => $entry->{time}, about => $entry->{about}, map { $entry->{$_} ? ($_ => 1) : () } qw(left private) };
+		$sources{$id} = { time => $entry->{time}, about => $entry->{about}, map { $entry->{$_} ? ($_ => $entry->{$_}) : () } qw(left private file) };
 		push @cuts, map { "$id ($_)" } @{ $entry->{cuts} || [] };
 		File::Copy::copy($entry->{pdf}, "$intent/$id.pdf") or die "$intent/$id.pdf: $!\n" if $entry->{pdf};
 		$place->("\n## $id | " . (defined $entry->{time} ? local_time($entry->{time}) : 'the entries have days of their own') . " | $entry->{title}\n\n");

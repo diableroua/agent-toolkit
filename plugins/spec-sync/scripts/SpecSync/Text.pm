@@ -41,6 +41,13 @@ my $NAME = qr/(?:pass(?:word|wd|phrase)|(?<=_)pass|pwd|(?:api|access|private|aut
 my $VALUE = qr/(?!["'\\]*\[masked)(?:(\\?["'])(?:(?!\g{-1}).)+\g{-1}|[^\s"',;&\\]+)/;
 my $IS = qr/\s*(?:=>|:=|={1,3}|:)\s*/;
 
+# Words for a password in some languages, as bytes, in both cases where the
+# letters are not Latin.
+my $PASSWORD = qr/\b(?i:password|passphrase|passcode|passwort|kennwort|mot de passe|contrase\xc3\xb1a|senha|wachtwoord|has\xc5\x82o|parola|l\xc3\xb6senord)\b
+	|(?:\xd0\x9f|\xd0\xbf)\xd0\xb0\xd1\x80\xd0\xbe\xd0\xbb(?:[\xd0\xd1][\x80-\xbf])+|\xe5\xaf\x86\xe7\xa0\x81|\xe5\xaf\x86\xe7\xa2\xbc|\xe3\x83\x91\xe3\x82\xb9\xe3\x83\xaf\xe3\x83\xbc\xe3\x83\x89|\xeb\xb9\x84\xeb\xb0\x80\xeb\xb2\x88\xed\x98\xb8/x;
+# What can stand between it and the value: "is", a colon, a dash, or nothing.
+my $SAYS = qr/[ \t]*(?:[:=]|\xef\xbc\x9a|-|\xe2\x80[\x93\x94]|(?<![\w])(?i:is|was|ist|lautet|es|est|\xc3\xa9|\xc3\xa8|to|\xd1\x8d\xd1\x82\xd0\xbe)(?![\w\x80-\xff])[ \t]*:?)?[ \t]*/;
+
 # Whatever looks like a key, a token or a password.
 sub mask {
 	my ($text) = @_;
@@ -58,7 +65,12 @@ sub mask {
 	$text =~ s/(\bAuthorization["']?\s*[:=]\s*+(?:\\?["'])?+)(?!(?:Basic|Bearer)\b|\[masked)[^"'\r\n\\]+/$1\[masked]/gi;
 	$text =~ s/((?:^|\s)(?:-u|--user)[ =]["']?[^\s:"']+:)[^\s"']+/$1\[masked]/g;
 	$text =~ s/((?:^|[\s"'])--?[\w-]*$NAME(?:\s+|=))(?!-)$VALUE/$1\[masked]/g;
-	$text =~ s/($NAME\\?["']?$IS)$VALUE/$1\[masked]/g;
+	# Not "password: at least 12 characters", where words without a digit go on.
+	$text =~ s/($NAME\\?["']?$IS)(?!(?<=:\s)[a-z]+(?:[ \t]+[^\s"']+){2})$VALUE/$1\[masked]/g;
+	# In a sentence only a value with letters and digits, which is no algorithm.
+	$text =~ s/($PASSWORD$SAYS["'`]?)(?!\[masked|(?i:sha|md|base|utf|argon|pbkdf|scrypt|bcrypt|aes|rsa|v)-?\d)(?=[^\s\d]*\d)(?=[^\sA-Za-z\x80-\xff]*[A-Za-z\x80-\xff])[^\s"'`,;]{6,}/$1\[masked]/g;
+	$text =~ s/($PASSWORD[ \t]*(?:[:=]|\xef\xbc\x9a)[ \t]*)(?!\[masked)[^\s"'`,;]{4,}[ \t]*$/$1\[masked]/mg;
+
 	$text =~ s/(\b(?:TOKEN|SECRET|CREDENTIALS?)=)$VALUE/$1\[masked]/g;
 	$text =~ s/(\b$WORD\\?["']?$IS)(?=\\?["']|(?=[^\s"',;&\\]*\d)(?=[^\s"',;&\\]*[a-z])[^\s"',;&\\]{8})$VALUE/$1\[masked]/gi;
 	$text =~ s/\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abeoprs]|npm|hf)[-_][\w-]{16,}/[masked]/g;

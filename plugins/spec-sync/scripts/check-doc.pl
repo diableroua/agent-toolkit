@@ -8,7 +8,8 @@
 # References are links, [text](../src/price.js#L10) or [text](decisions.md#heading),
 # and paths in backticks, `src/price.js`, `src/price.js:10`, `src/price.js` (`total`).
 # The last one needs the word in the file. A path in backticks begins at the
-# root of the project or at the folder of the document.
+# root of the project or at the folder of the document. In a pattern such as
+# `src/*.js` the folder before the first sign of a pattern is checked.
 
 use strict;
 use warnings;
@@ -21,8 +22,6 @@ binmode STDOUT;
 my %want = options("check-doc.pl --data FOLDER --project DIR FILE...\n", 'data=s', 'project=s');
 my $project = top($want{project});
 die "Name the documentation.\n" if !@ARGV;
-my @tracked = split /\n/, git($project, 'ls-files', '-co', '--exclude-standard') // '';
-my %folder = map { my $path = $_; map { $_ => 1 } $path =~ m{^([^/]+)/} } @tracked;
 my ($count, @problems, %used) = (0);
 
 for my $name (@ARGV) {
@@ -51,24 +50,38 @@ for my $name (@ARGV) {
 		}
 		while ($line =~ /`([^`\s]+)`(?:\s*\(`([^`]+)`\))?/g) {
 			my ($token, $word) = (slashes($1), $2);
-			my ($file, $at, $to) = $token =~ m{^(?:\./)?([\w.\@+-]+(?:/[\w.\@+\[\]-]+)*/?)(?::(\d+)(?:-(\d+))?)?\z} or next;
-			# A path, not a word: it goes through a folder of the project, or
-			# a line or a word in it is named.
-			my ($first) = $file =~ m{^([^/]+)/};
-			next if !(defined $first && $folder{$first}) && !defined $at && !(defined $word && $file =~ /\.\w+\z/);
-			$count++;
+			$token =~ s{^((?:[^/*<\{]+/)+)[^/*<\{]*[*<\{].*}{$1};
+			my ($file, $at, $to) = $token =~ m{^(?:\./)?([\w.\@+\x80-\xff-]+(?:/[\w.\@+\[\]\x80-\xff-]+)*/?)(?::(\d+)(?:-(\d+))?)?\z} or next;
 			my ($full) = grep { defined && -e "$project/$_" } map { clean($_) } $file, "$dir/$file";
+			my $sure = defined $at || $file =~ m{/\z} || $file =~ /\.\w+\z/ && ($file =~ m{/} || defined $word);
+			next if !$sure && (!defined $full && !looks_like_path($file) || $file !~ m{/} && !defined $word);
+			$count++;
 			if (!defined $full) {
 				# What the program writes when it runs is usually ignored by git.
-				$problem->("there is no $file (right only if the program creates it)") if !defined git($project, 'check-ignore', '-q', $file);
+				$problem->("there is no $file (right only if " . ($sure ? '' : 'it is no path or ') . 'the program creates it)') if !defined git($project, 'check-ignore', '-q', $file);
 				next;
 			}
 			$used{$full} = 1;
 			$problem->("$full has no line " . ($to // $at)) if defined $at && ($to // $at) > length_of($full);
-			$problem->("$full does not hold \"$word\"") if defined $word && -f "$project/$full" && index(slurp("$project/$full"), $word =~ s/\(.*//r) < 0;
+			$problem->("$full does not hold \"$word\"") if defined $word && -f "$project/$full" && !holds(slurp("$project/$full"), $word =~ s/\(.*//r);
 		}
 	}
 	commit_of($path, $text);
+}
+
+# Whether words with a slash between them and without an ending can be a path:
+# not "n/a", "text/html", "@scope/package", a date or a branch.
+sub looks_like_path {
+	my ($text) = @_;
+	return 0 if $text !~ m{/} || $text =~ m{^(?:application|audio|font|image|message|model|multipart|text|video|origin|refs)/|^\@|(?:^|/).(?:/|\z)} || $text !~ m{^[^/]*[^\W\d]};
+	return !defined git($project, 'rev-parse', '--verify', '--quiet', $text);
+}
+
+# Whether a text has a name as a whole word, so not "total" in "subtotal".
+sub holds {
+	my ($text, $word) = @_;
+	my ($before, $after) = ($word =~ /^[\w\$]/ ? qr/(?<![\w\$])/ : qr//, $word =~ /[\w\$]\z/ ? qr/(?![\w\$])/ : qr//);
+	return $text =~ /$before\Q$word\E$after/;
 }
 
 # A path without its dots, or undef when it leaves the project.

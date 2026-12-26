@@ -6,6 +6,7 @@ package SpecSync::Project;
 
 use strict;
 use warnings;
+use Cwd ();
 use Digest::MD5 ();
 use Exporter 'import';
 use Fcntl qw(O_CREAT O_EXCL O_WRONLY);
@@ -14,7 +15,7 @@ use File::Spec ();
 use Getopt::Long ();
 use SpecSync::Json qw(decode);
 
-our @EXPORT_OK = qw(slashes git top roots options session_files store own_run slurp keep create list);
+our @EXPORT_OK = qw(slashes git top roots options session_files store own_run slurp keep create list inside real_path);
 
 sub slashes {
 	my ($path) = @_;
@@ -36,6 +37,12 @@ sub git {
 	my $out = <$pipe>;
 	close $pipe;
 	return $? == 0 ? $out // '' : undef;
+}
+
+# A path with links and dots resolved, or as it is when there is nothing.
+sub real_path {
+	my $path = slashes($_[0]);
+	return slashes((length $path && -e $path ? eval { Cwd::realpath($path) } : undef) // $path);
 }
 
 # The working tree that a directory belongs to, or the directory itself.

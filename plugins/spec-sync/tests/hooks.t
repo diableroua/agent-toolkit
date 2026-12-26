@@ -50,6 +50,24 @@ subtest 'reading the material needs no question' => sub {
 	is($main->(project("other")), "none", "not those of another one, which hold private messages");
 };
 
+subtest 'nothing outside the project is read without a question' => sub {
+	my $elsewhere = home() . '/elsewhere';
+	write_file("$elsewhere/idea.md", 'x');
+	write_file("$dir/docs/it's an idea.md", 'x');
+	my $asks = sub { return run_script('ask-outside.pl', { tool_name => 'Bash', cwd => $dir, session_id => 'aaaaaaaa-1', tool_input => {
+		command => 'perl "' . script('gather.pl') . '" --data "' . data() . "\" --project \"$dir\" $_[0]" } }) };
+	is($asks->($_), '', "inside: $_") for '--list', '--session aaaaaaaa-1 --doc spec.md=2026-03-01 --spec "spec.md"', "--doc \"$dir/spec.md\"", "--doc 'docs/it'\\''s an idea.md'", '--also docs --decisions docs/../spec.md@0123456789 2>&1';
+	for ("--doc $elsewhere/idea.md", "--spec '$elsewhere/idea.md'", "--decisions=$elsewhere/idea.md", '--doc ../elsewhere/idea.md=2026-03-01', '-doc docs/../../elsewhere/idea.md', "--also $elsewhere", '--also /gone/folder',
+		'--doc spec.md --doc "$(echo /etc/passwd)"', '--doc $HOME/x', '--doc `x`', '--doc ~/x', '--doc spec.m[d]', "2>&1 --doc '$elsewhere/idea.md'", '--doc "open', '--session bbbbbbbb-1') {
+		my $out = $asks->($_);
+		is($out ne '' && decode($out)->{hookSpecificOutput}{permissionDecision}, 'ask', "outside or unclear: $_");
+	}
+	like($asks->("--doc spec.md --also $elsewhere"), qr/outside the project: \Q$elsewhere\E\./, 'the question names it');
+	(my $windows = "$elsewhere/idea.md") =~ s{/}{\\}g;
+	like($asks->("--doc \"$windows\""), qr/"ask"/, 'with the other slashes') if $windows =~ /^\w:/;
+	is(scalar run_script('ask-outside.pl', { tool_name => 'Bash', cwd => $dir, tool_input => { command => "perl other/gather.pl --doc $elsewhere/idea.md" } }), '', 'scripts of others are left alone');
+};
+
 my @report = "### R1 | Euros\nPrices are in euros.\n- From: M1\n- Check: a price ends with EUR\n";
 sub asked { return { type => 'user', message => { role => 'user', content => $_[0] } } }
 sub reads { return { type => 'assistant', message => { role => 'assistant', content => [{ type => 'tool_use', id => $_[0], name => $_[2] // 'Read', input => { file_path => $_[1] } }] } } }

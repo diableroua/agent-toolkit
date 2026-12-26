@@ -2,7 +2,7 @@
 name: document
 description: Writes or updates the final documentation of a project - how to start, architecture, the stack and why it was chosen, the path of the data, details of the implementation, limits. What is built comes from the code, why comes from the journal of decisions, and a script checks the references. Use it when the user asks for documentation of a finished project or stage, or accepts the offer after spec-sync:compare.
 argument-hint: "[file] [as artifact | as doc]"
-allowed-tools: Bash(perl "${CLAUDE_PLUGIN_ROOT}/scripts/check-doc.pl" --data "${CLAUDE_PLUGIN_DATA}" --project "${CLAUDE_PROJECT_DIR}" *)
+allowed-tools: Bash(perl "${CLAUDE_PLUGIN_ROOT}/scripts/check-doc.pl" --data "${CLAUDE_PLUGIN_DATA}" --project "${CLAUDE_PROJECT_DIR}" *) Bash(perl "${CLAUDE_PLUGIN_ROOT}/scripts/check-private.pl" --data "${CLAUDE_PLUGIN_DATA}" --project "${CLAUDE_PROJECT_DIR}" *)
 ---
 
 # Document the project
@@ -41,7 +41,9 @@ Cover these, in the order and with the headings that fit the project, and leave 
 
 `perl "${CLAUDE_PLUGIN_ROOT}/scripts/check-doc.pl" --data "${CLAUDE_PLUGIN_DATA}" --project "${CLAUDE_PROJECT_DIR}" FILE`
 
-Correct the document until it finds nothing. Only a file that the program itself creates may stay on the list, if the text says so. Then read each sentence with a number, a name or the words "all", "only" or "never" once more against the code: the script checks that places exist, not that sentences are true.
+Correct the document until it finds nothing. Only a file that the program itself creates may stay on the list, if the text says so, and words that are no path, where the script has a doubt. It does not look into commands or examples: check the paths in them yourself. Then read each sentence with a number, a name or the words "all", "only" or "never" once more against the code: the script checks that places exist, not that sentences are true.
+
+A repository can be public, so look for private text too, in every file you changed: `perl "${CLAUDE_PLUGIN_ROOT}/scripts/check-private.pl" --data "${CLAUDE_PLUGIN_DATA}" --project "${CLAUDE_PROJECT_DIR}" FILE`.
 
 Tell the user which files changed, which reasons are not recorded, and what you could not check. The user can add reasons: record them in the journal first, with their day, then in the document.
 

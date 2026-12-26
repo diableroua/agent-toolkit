@@ -1,5 +1,5 @@
 {
-	"description": "Keeps the agents of spec-sync independent: only the scripts' prompts, only their own material, and every report kept word for word",
+	"description": "Keeps the agents of spec-sync independent: only the scripts' prompts, only their own material, every report kept word for word, and a question before anything outside the project is read",
 	"hooks": {
 		"PreToolUse": [
 			{
@@ -12,6 +12,12 @@
 				"matcher": "Read",
 				"hooks": [
 					{ "type": "command", "if": "Read(//**/plugins/data/spec-sync*/**)", "command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/allow-read.pl\"", "timeout": 10, "onFailure": "continue" }
+				]
+			},
+			{
+				"matcher": "Bash",
+				"hooks": [
+					{ "type": "command", "if": "Bash(perl *gather.pl*)", "command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/ask-outside.pl\"", "timeout": 20, "onFailure": "continue" }
 				]
 			}
 		],
