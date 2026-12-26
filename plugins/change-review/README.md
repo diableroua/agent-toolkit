@@ -69,6 +69,8 @@ On Windows, copying a workspace with 30,000 dependency files (600 MB) took about
 - **Writes**: material into a temporary folder, deleted by a later review after two days; `change-review/reviews.tsv` inside the git directory. Nothing is added to the project. For uncommitted changes git stores the file contents as loose objects, which it removes in time; for a pull request it fetches the commits.
 - **Sends**: nothing by itself. What the agents read goes to the model, as everything in a session does. Comments go to GitHub only when you ask.
 
+A file name with a line end or another control character is shown in quotes, as git does, and a spec or a plan with such a name is left out with a note: it could pass for words of yours.
+
 Transcripts are not a documented format. When the script does not understand them it says so, and the change is reviewed without the request. It cannot see requests made on another computer, on claude.ai, or in sessions that Claude Code has already deleted (30 days by default).
 
 ## Tests

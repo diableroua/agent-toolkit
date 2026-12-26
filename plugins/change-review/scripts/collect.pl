@@ -23,7 +23,7 @@ use File::Temp ();
 use POSIX ();
 use ChangeReview::Copy ();
 use ChangeReview::Project ();
-use ChangeReview::Git qw(git git_ok lines default_branch native slashes worktree_tree);
+use ChangeReview::Git qw(git git_ok lines default_branch native slashes shown_name worktree_tree);
 use ChangeReview::Transcripts ();
 
 umask 077;
@@ -321,7 +321,7 @@ sub give_dependencies {
 	my $walk = ChangeReview::Copy::walk($repo, \@folders);
 	ChangeReview::Project::save("$review.project", ChangeReview::Project::look($repo, \@folders, $walk));
 	if (my @damaged = ChangeReview::Project::damaged_before($walk)) {
-		push @notes, 'BEFORE this review ' . @damaged . " link(s) in the project's dependencies already led into a temporary copy, such as $damaged[0].\n"
+		push @notes, 'BEFORE this review ' . @damaged . " link(s) in the project's dependencies already led into a temporary copy, such as " . shown_name($damaged[0]) . ".\n"
 			. ChangeReview::Project::repair($repo);
 	}
 	$change->{installed} = [];
@@ -388,7 +388,7 @@ sub write_history {
 				$touched{$1}++ if /^\^?([0-9a-f]{39,64})/;
 			}
 		}
-		$text .= "## $item->{path}\n\n";
+		$text .= '## ' . shown_name($item->{path}) . "\n\n";
 		$text .= "Last commits to this file:\n"
 			. (git($repo, 'log', '-5', '--no-show-signature', '--date=short', '--format=- %h %ad %s', $old, '--', $item->{old}) // '');
 		my @most = sort { $touched{$b} <=> $touched{$a} || $a cmp $b } keys %touched;
@@ -437,20 +437,20 @@ sub write_change {
 		. 'Size: ' . $size->{name} . " ($size->{lines} changed lines in $size->{files} files)\n"
 		. "Diff: diff.patch beside this file\n"
 		. ($change->{root} eq $repo ? "This is the project itself: read it, run nothing.\n"
-			: 'Installed dependencies in the copy: ' . (join(', ', @{ $change->{installed} }) || 'none') . "\n")
+			: 'Installed dependencies in the copy: ' . (join(', ', map { shown_name($_) } @{ $change->{installed} }) || 'none') . "\n")
 		. "\n"
 		. "## Changed files\n\nPaths are relative to the code. \"Line\" is where the file starts in diff.patch.\n\n"
 		. "| File | State | + | - | Line |\n| :- | :- | -: | -: | -: |\n";
 	for my $item (@$files) {
 		my $state = $word{ $item->{status} } // 'changed';
-		$state .= " from $item->{old}" if $item->{old} ne $item->{path};
+		$state .= ' from ' . shown_name($item->{old}) if $item->{old} ne $item->{path};
 		$state .= ', binary' if $item->{binary};
 		my $line = $item->{generated} ? 'generated, left out' : $shown->{ $item->{path} };
-		$text .= "| $item->{path} | $state | $item->{added} | $item->{deleted} | $line |\n";
+		$text .= '| ' . shown_name($item->{path}) . " | $state | $item->{added} | $item->{deleted} | $line |\n";
 	}
 	$text .= "\n## Project rules\n\n";
 	my @rules = rule_files($change, $files);
-	$text .= join '', map { "- $_" . ($changed{$_} ? ' (changed by this diff)' : '') . "\n" } @rules;
+	$text .= join '', map { '- ' . shown_name($_) . ($changed{$_} ? ' (changed by this diff)' : '') . "\n" } @rules;
 	$text .= "None found.\n" if !@rules;
 	spew($file, $text);
 }
@@ -476,11 +476,14 @@ sub specs {
 	my $said = join "\n", map { $_->{text} } @messages;
 	utf8::encode($said);
 	my @documents = grep { $_ =~ $DOCUMENT } split /\0/, git($repo, 'ls-tree', '-r', '-z', '--name-only', $change->{tree}) // '';
+	my @odd = map { shown_name($_) } grep { shown_name($_) ne $_ } @documents;
+	push @notes, @odd . " document(s) with control characters in the name are left out, such as $odd[0]." if @odd;
+	@documents = grep { shown_name($_) eq $_ } @documents;
 	my %is = map { $_ => 1 } grep { !$changed{$_} && $said =~ m{(?<![\w./-])(?:\./)?\Q$_\E(?![\w/-])} } @documents;
 	for my $given (@{ $opt{spec} }) {
 		(my $path = $given =~ m{^/} ? native($given) : slashes($given)) =~ s{^(?:\Q$repo\E/|\./)}{};
-		if (length $path && git_ok($repo, 'cat-file', '-e', "$change->{tree}:$path")) { $is{$path} = 1 }
-		else { push @notes, "$given is not among the reviewed files, so the request checker does not get it." }
+		if (length $path && shown_name($path) eq $path && git_ok($repo, 'cat-file', '-e', "$change->{tree}:$path")) { $is{$path} = 1 }
+		else { push @notes, shown_name($given) . " is not among the reviewed files, so the request checker does not get it." }
 	}
 	my @usual = grep { $_ =~ $SPEC && !$is{$_} } @documents;
 	my @others = grep { !$changed{$_} } @usual;
