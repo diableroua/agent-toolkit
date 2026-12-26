@@ -69,7 +69,7 @@ The skills allow their own scripts without a question until your next message, b
 
 ## What it costs
 
-With Opus, a comparison of an invented project of 15 files and 13 messages cost $1.22 and took three and a half minutes; writing the documentation cost $0.41. The writer alone read a history of 280 messages for $0.41. A real project costs more: there is one more agent for every 15 requirements, and each reads the code it needs.
+With Opus, a comparison of an invented project of 15 files and 13 messages cost $1.22 and took three and a half minutes; writing the documentation cost $0.41. The writer alone read an invented history of 280 messages for $0.41 and $0.68 in two runs. A real project costs more: there is one more agent for every 15 requirements, and each reads the code it needs.
 
 On that small project Claude without this plugin found the same differences for $0.36, so for a small project with a short history a plain request is enough. That this pays on a large project, whose history no longer fits into one look, is an expectation and has not been measured. What it gives in any case: the judgement does not come from the session that did the work.
 
