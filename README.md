@@ -6,6 +6,7 @@ A marketplace of plugins for [Claude Code](https://code.claude.com/docs) that ke
 | :- | :- |
 | [change-review](plugins/change-review/README.md) | Independent review of a change before it is merged |
 | [agent-retro](plugins/agent-retro/README.md) | A look back at the work with agents: its cost, what went wrong more than once, and a few changes worth trying |
+| [spec-sync](plugins/spec-sync/README.md) | Compares a whole project with what the user wanted: the first documents, the decisions on the way, the spec and the code |
 
 ## Install
 
@@ -13,6 +14,7 @@ A marketplace of plugins for [Claude Code](https://code.claude.com/docs) that ke
 claude plugin marketplace add diableroua/agent-toolkit
 claude plugin install change-review@diableroua-agent-toolkit
 claude plugin install agent-retro@diableroua-agent-toolkit
+claude plugin install spec-sync@diableroua-agent-toolkit
 ```
 
 To try a plugin from a clone for one session: `claude --plugin-dir plugins/change-review`.
@@ -25,6 +27,7 @@ Each plugin is a folder in `plugins/` with its own README and tests, and an entr
 claude plugin validate .
 perl plugins/change-review/tests/run.pl
 perl plugins/agent-retro/tests/run.pl
+perl plugins/spec-sync/tests/run.pl
 ```
 
 Raise the version in `plugin.json` with every change of a plugin: an installed plugin is updated only when it differs.

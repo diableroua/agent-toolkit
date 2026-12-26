@@ -12,6 +12,11 @@
 			"name": "agent-retro",
 			"source": "./plugins/agent-retro",
 			"description": "Looks back at how you and your agents worked, from the session history on this computer: what it cost, what went wrong more than once, and at most three changes of prompts, guides or settings worth trying"
+		},
+		{
+			"name": "spec-sync",
+			"source": "./plugins/spec-sync",
+			"description": "At the end of a stage compares what the user wanted, what the documents say and what the project does, settles the differences with the user, records the decisions and writes the final documentation"
 		}
 	]
 }
