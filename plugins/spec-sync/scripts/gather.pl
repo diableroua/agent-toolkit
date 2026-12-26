@@ -18,6 +18,7 @@ use warnings;
 use FindBin ();
 use lib $FindBin::Bin;
 use File::Copy ();
+use File::Path ();
 use File::Spec ();
 use File::Temp ();
 use POSIX ();
@@ -31,8 +32,10 @@ binmode STDOUT;
 
 # Bytes of one part: the Read tool refuses more than 25,000 tokens at once.
 my $PART = 40_000;
-# From here on one reader begins to lose things.
-my $MUCH = 800_000;
+# From here on the context of one reader can become full.
+my $MUCH = 400_000;
+# Days that a run is kept: it holds private messages.
+my $KEPT = 30;
 
 my %want = options("gather.pl --data FOLDER --project DIR [--list] [--session ID] [--since DAY] [--doc PATH]... [--spec PATH]... [--decisions PATH]... [--also DIR]... [--without SESSION]...\n",
 	'data=s', 'project=s', 'list', 'session=s', 'since=s', 'doc=s@', 'spec=s@', 'decisions=s@', 'also=s@', 'without=s@');
@@ -46,7 +49,8 @@ my @documents = map { document($_) } @{ $want{doc} };
 my @journals = map { { name => $_, time => undef, text => slurp(file_of($_)) // die "Cannot read $_\n" } } @{ $want{decisions} };
 file_of($_) for @{ $want{spec} };
 
-my $found = messages($since, session_files($want{session}, roots($want{project}), map { slashes($_) } @{ $want{also} }));
+my $sessions = session_files($want{session}, [roots($want{project})], [map { slashes($_) } @{ $want{also} }]);
+my $found = messages($since, @{ $sessions->{files} });
 my @messages = grep { my $session = $_->{session}; !grep { index($session, $_) == 0 } @{ $want{without} } } @{ $found->{messages} };
 die "Nothing to read: no message of the user in $found->{files} session(s) of this project on this computer, and no --doc.\n"
 	if !@messages && !@documents && !@journals;
@@ -55,12 +59,14 @@ my $stamp = POSIX::strftime('%Y%m%d-%H%M%S', localtime);
 keep("$store/latest.txt", '');
 my $run = File::Temp::tempdir("run-$stamp-XXXX", DIR => $store);
 my $intent = File::Temp::tempdir('intent-XXXXXXXX', DIR => $run);
-my %sources;
+my (%sources, %letters, @cuts);
 my $size = write_intent();
 keep("$run/sources.json", encode(\%sources) . "\n");
 keep("$run/project.md", about_project());
 keep("$store/latest.txt", "$run\n");
 print_summary();
+delete_old_runs();
+print "\nPrompt for spec-sync:requirements-writer, exactly:\nMaterial: $intent\n";
 
 # --- documents
 
@@ -79,8 +85,10 @@ sub document {
 	my $day = $path =~ s/=(\d{4}-\d\d-\d\d)\z// ? moment($1) // die "Not a day: $1\n" : undef;
 	my $commit = $path =~ s/\@([0-9a-f]{7,40})\z// ? $1 : undef;
 	my $file = file_of($path);
-	my %doc = (name => $path, notes => []);
-	my ($version, $time, $changed) = first_version($file, $commit);
+	my %doc = (name => $path, notes => [], given => defined $day);
+	# What git does not hold is not public with the repository.
+	$doc{private} = 1 if !defined git($project, 'ls-files', '--error-unmatch', '--', $file);
+	my ($version, $time, $changed, $older) = first_version($file, $commit);
 	my $temporary;
 	if (defined $version) {
 		$temporary = File::Temp->new;
@@ -88,6 +96,7 @@ sub document {
 		print {$temporary} $version;
 		close $temporary;
 		push @{ $doc{notes} }, "changed in $changed later commit(s): only " . ($commit ? 'the given' : 'its first') . ' version is read, as the history does not say whose the changes are' if $changed;
+		push @{ $doc{notes} }, "read under its older name $older: if that was another document, name a version with \@COMMIT" if defined $older;
 	}
 	else {
 		$time = (stat $file)[9];
@@ -112,17 +121,18 @@ sub document {
 }
 
 # The oldest version of a file in git, or that of a commit, also under an older
-# name: its content, its time, and the number of later changes.
+# name: its content, its time, the number of later changes, and the older name.
+# A new file that is only similar to a deleted one is no renamed one.
 sub first_version {
 	my ($file, $commit) = @_;
 	my ($dir, $name) = $file =~ m{^(.*)/([^/]+)\z} or return;
-	my $log = git($dir, 'log', '--follow', '--no-show-signature', '--format=%x01%H %at', '--name-only', $commit ? $commit : (), '--', $name) or return;
+	my $log = git($dir, 'log', '--follow', '-M90%', '--no-show-signature', '--format=%x01%H %at', '--name-only', $commit ? $commit : (), '--', $name) or return;
 	my @versions = map { /^(\w+) (\d+)\s+(.+?)\s*\z/s ? [$1, $2, $3] : () } split /\x01/, $log;
 	return if !@versions;
 	my $version = $versions[$commit ? 0 : -1];
-	my $later = $commit ? () = split /\n/, git($dir, 'log', '--follow', '--format=%H', "$commit..HEAD", '--', $name) // '' : $#versions;
+	my $later = $commit ? () = split /\n/, git($dir, 'log', '--follow', '-M90%', '--format=%H', "$commit..HEAD", '--', $name) // '' : $#versions;
 	my $content = git(top($dir), 'show', "$version->[0]:$version->[2]") // return;
-	return ($content, $version->[1], $later);
+	return ($content, $version->[1], $later, $version->[2] ne $versions[0][2] ? $version->[2] : undef);
 }
 
 sub pdf_text {
@@ -166,6 +176,7 @@ sub lines_of {
 	$text =~ s/\r\n?/\n/g;
 	$text =~ s/[\x00-\x08\x0b-\x1f]//g;
 	$text =~ s/^\n+|\s+\z//g;
+	$letters{$mark} += length $text;
 	return map { "$mark $_\n" =~ s/ +\n/\n/r } split /\n/, $text;
 }
 
@@ -174,15 +185,17 @@ sub write_intent {
 		plan => 'approval of a plan of Claude', refusal => 'words of the user when they refused a call of Claude');
 	my @entries;
 	for my $doc (@documents) {
-		push @entries, { kind => 'D', time => $doc->{time}, title => 'document "' . ($doc->{name} =~ tr/\r\n"//dr) . '"', about => 'document', body => [
+		push @entries, { kind => 'D', time => $doc->{time}, title => 'document "' . ($doc->{name} =~ tr/\r\n"//dr) . '"', about => 'document', private => $doc->{private}, body => [
 			$doc->{pdf} ? "Read the file NUMBER.pdf in this folder, at most 20 pages at once.\n" : lines_of('~', mask($doc->{text}))], pdf => $doc->{pdf} };
 	}
 	for my $message (@messages) {
 		my @body = map { $_->[0] eq 'user' ? lines_of('|', $_->[1]) : ("Pasted into the message:\n", lines_of('~', $_->[1])) } @{ $message->{parts} };
 		push @body, "Claude's words that it answers:\n", lines_of('>', $message->{quote}) if defined $message->{quote};
+		push @body, "Claude's earlier words, of " . local_time($_->{time} // $message->{time}) . ":\n", lines_of('>', $_->{text}) for @{ $message->{earlier} || [] };
 		my $title = $label{ $message->{kind} } // 'message through the program ' . ($message->{via} =~ s/[^\w-]//gr);
 		$title .= ', typed while Claude was working' if $message->{queued};
-		push @entries, { kind => 'M', time => $message->{time}, title => $title, about => $message->{kind}, body => \@body };
+		$title .= ', LEFT: the user went back to a point before it' if $message->{left};
+		push @entries, { kind => 'M', time => $message->{time}, title => $title, about => $message->{kind}, left => $message->{left}, cuts => $message->{cuts}, body => \@body };
 	}
 	# A document and a message of the same second: the document was first.
 	my @order = sort { $entries[$a]{time} <=> $entries[$b]{time} || $a <=> $b } 0 .. $#entries;
@@ -198,6 +211,8 @@ The first character of a line tells whose words they are:
     >  Claude, whom the user answers: a wish only as far as the user accepted it
     ~  a document, or text that the user pasted: somebody or something else may have written it
 
+A message marked LEFT is no decision: the user went back to a point before it and went on from there.
+
 HEAD
 	my (%number, @parts);
 	my $part = $head;
@@ -211,7 +226,8 @@ HEAD
 	};
 	for my $entry (@entries) {
 		my $id = $entry->{kind} . ++$number{ $entry->{kind} };
-		$sources{$id} = { time => $entry->{time}, about => $entry->{about} };
+		$sources{$id} = { time => $entry->{time}, about => $entry->{about}, map { $entry->{$_} ? ($_ => 1) : () } qw(left private) };
+		push @cuts, map { "$id ($_)" } @{ $entry->{cuts} || [] };
 		File::Copy::copy($entry->{pdf}, "$intent/$id.pdf") or die "$intent/$id.pdf: $!\n" if $entry->{pdf};
 		$place->("\n## $id | " . (defined $entry->{time} ? local_time($entry->{time}) : 'the entries have days of their own') . " | $entry->{title}\n\n");
 		# Even one line can be longer than a part.
@@ -278,8 +294,31 @@ sub print_summary {
 	print 'Note: the project began on ', local_time($first) =~ s/ .*//r, ', the history on this computer on ', @days ? local_time($days[0]) =~ s/ .*//r : 'no day',
 		". What the user said between is missing.\n" if $first && (!@days || $days[0] > $first + 86_400);
 	print "Note: $found->{strange} session file(s) hold no record of a known kind: the format may have changed.\n" if $found->{strange};
+	for my $doc (grep { @days && !$_->{given} && $_->{time} > $days[0] } @documents) {
+		print "Note: $doc->{name} has a day after the first message, so it overrides what the user said before that day. Ask the user when it was written, and give that day: --doc $doc->{name}=DAY\n";
+	}
+	my $left = grep { $_->{left} } @messages;
+	print "Note: $left message(s) stand in a part of a conversation that the user left by going back to an earlier point. They are marked and are no decisions.\n" if $left;
+	print "Note: cut because of their length: ", join('; ', splice @cuts, 0, 20), @cuts ? '; ' . @cuts . ' more' : '', ". If the rest matters, give the whole text as a file with --doc FILE=DAY.\n" if @cuts;
+	print "Note: $found->{lost} answer(s) or approval(s) of the user could not be read: the question or the tool is not in the history.\n" if $found->{lost};
+	my %why = (separate => 'in a repository of its own inside the project', gone => 'in a folder that no longer exists', above => 'in a folder above the project');
+	for my $kind (qw(separate gone above)) {
+		my $folders = $sessions->{left}{$kind} or next;
+		my @folders = map { tr/\r\n//dr . " ($folders->{$_})" } sort keys %$folders;
+		print "Note: sessions $why{$kind} are not read: ", join(', ', splice @folders, 0, 10), @folders ? ', ' . @folders . ' more' : '', ". If they belong to the project, add them with --also DIR.\n";
+	}
 	print "Note: no document was given with --doc.\n" if !@documents;
 	print "Note: no spec was given with --spec.\n" if !@{ $want{spec} };
-	print "Note: this is much to read at once, about ", int($size / 4000), "000 tokens. A journal of decisions and --since make it shorter.\n" if $size > $MUCH;
-	print "\nPrompt for spec-sync:requirements-writer, exactly:\nMaterial: $intent\n";
+	print 'To read: ', kilobytes($size), '. Words of the user: ', kilobytes($letters{'|'}), ', of Claude before them: ', kilobytes($letters{'>'}), ', documents and pasted text: ', kilobytes($letters{'~'}), "\n";
+	print "Note: this is much for one reader, about ", int($size / 4000) || 1, "000 tokens. If its context becomes full, its report cannot be used."
+		. " Read only the time since the last comparison (--since DAY) with a journal of the decisions before it, or let a model with a larger context do it.\n" if $size > $MUCH;
+}
+
+sub kilobytes { return POSIX::ceil(($_[0] // 0) / 1000) . " KB" }
+
+sub delete_old_runs {
+	my $first = POSIX::strftime('%Y%m%d-%H%M%S', localtime(time - $KEPT * 86_400));
+	my @old = grep { my ($day) = m{/run-(\d{8}-\d{6})-\w{4}\z}; defined $day && $day lt $first && !-l } list($store, qr/^run-/);
+	File::Path::remove_tree(@old, { safe => 1, error => \my $failed }) if @old;
+	print 'Deleted: ', scalar(@old), " run(s) of this project older than $KEPT days, with the messages in them.\n" if @old;
 }

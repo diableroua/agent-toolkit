@@ -30,6 +30,7 @@ subtest 'prompts are those of the scripts' => sub {
 	is($asks->('spec-sync:refuter', "Material: $run\nFindings: R4 (I think it is fine)"), 'deny', 'nor a hint inside the line');
 	is($asks->('spec-sync:requirements-writer', "Material: $run"), 'deny', 'the writer does not get the folder with the spec');
 	is($asks->('Explore', 'Look at spec-sync:refuter'), 'none', 'other agents are left alone');
+	is($asks->('spec-sync:api-writer', 'Sync the API'), 'none', 'also those of another plugin with this name');
 };
 
 subtest 'reading the material needs no question' => sub {
@@ -52,7 +53,9 @@ subtest 'reading the material needs no question' => sub {
 my @report = "### R1 | Euros\nPrices are in euros.\n- From: M1\n- Check: a price ends with EUR\n";
 sub asked { return { type => 'user', message => { role => 'user', content => $_[0] } } }
 sub reads { return { type => 'assistant', message => { role => 'assistant', content => [{ type => 'tool_use', id => $_[0], name => $_[2] // 'Read', input => { file_path => $_[1] } }] } } }
-sub gives { return { type => 'user', message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => $_[0], content => 'x', $_[1] ? (is_error => 1) : () }] } } }
+sub gives { return { type => 'user', message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => $_[0], content => $_[1], $_[2] ? (is_error => 1) : () }] } } }
+# Lines of a file as the Read tool gives them, all without numbers.
+sub lines { my ($file, $from, $to) = @_; my $number = 0; return join "\n", grep { my ($at) = /^(\d+)/; !$from || $at >= $from && $at <= $to } map { ++$number . "\t$_" } split /\n/, read_file($file) }
 sub ends { return { type => 'assistant', message => { role => 'assistant', content => [{ type => 'text', text => $_[0] }] } } }
 
 # Runs the hook for a new run and returns that run, its report and requirements.
@@ -60,7 +63,7 @@ sub writer_ends {
 	my ($change, %call) = @_;
 	my $new = gather($dir);
 	my ($run, $folder) = (run_of($new), $new =~ /^Material: (.*)$/m);
-	my @records = (asked("Material: $folder"), reads('t1', "$folder/part-01.md"), gives('t1'), ends($report[0]));
+	my @records = (asked("Material: $folder"), reads('t1', "$folder/part-01.md"), gives('t1', lines("$folder/part-01.md")), ends($report[0]));
 	@records = $change->($folder, $run, @records) if $change;
 	agent_stops('requirements-writer', \@records, last_assistant_message => $report[0], %call);
 	my ($file) = glob "'$run/reports/*'";
@@ -72,6 +75,7 @@ subtest 'only a blind writer counts' => sub {
 	like($kept, qr/^Agent: requirements-writer\nPrompt: \nEnded: .*\nUsed: yes\n\n\Q$report[0]\E/, 'the report is kept word for word');
 	is($requirements, "$report[0]\n", 'and becomes the requirements');
 
+	my $summary = { %{ asked('This session is being continued from a previous conversation.') }, isCompactSummary => 1 };
 	my %broken = (
 		'it read the spec' => [qr/it used Read outside its folder: \Q$dir\E\/spec\.md/, sub { my ($f, $r, @all) = @_; (@all[0 .. 2], reads('t2', "$dir/spec.md"), $all[3]) }],
 		'it read the folder above' => [qr/outside its folder/, sub { my ($f, $r, @all) = @_; (@all[0 .. 2], reads('t2', "$r/project.md"), $all[3]) }],
@@ -79,7 +83,13 @@ subtest 'only a blind writer counts' => sub {
 		'it read the intent of another run' => [qr/outside its folder/, sub { my ($f, $r, @all) = @_; (@all[0 .. 2], reads('t2', "$intent/part-01.md"), $all[3]) }],
 		'it used another tool' => [qr/it used Grep outside/, sub { my ($f, $r, @all) = @_; (@all[0 .. 2], reads('t2', "$f/part-01.md", 'Grep'), $all[3]) }],
 		'it left a part unread' => [qr/it did not read part-01\.md/, sub { my ($f, $r, @all) = @_; @all[0, 3] }],
-		'it could not read a part' => [qr/it did not read part-01\.md/, sub { my ($f, $r, @all) = @_; (@all[0, 1], gives('t1', 1), $all[3]) }],
+		'it could not read a part' => [qr/it did not read part-01\.md/, sub { my ($f, $r, @all) = @_; (@all[0, 1], gives('t1', 'too large', 1), $all[3]) }],
+		'it read one line of a part' => [qr/it did not read part-01\.md from line 2, \d+ of its \d+ lines/, sub { my ($f, $r, @all) = @_; (@all[0, 1], gives('t1', lines("$f/part-01.md", 1, 1)), $all[3]) }],
+		'it left out a line in the middle' => [qr/it did not read part-01\.md from line 6, 1 of its/, sub { my ($f, $r, @all) = @_;
+			(@all[0, 1], gives('t1', lines("$f/part-01.md", 1, 5)), reads('t2', "$f/part-01.md"), gives('t2', lines("$f/part-01.md", 7, 99)), $all[3]) }],
+		'the answer to its reading is missing' => [qr/it did not read part-01\.md/, sub { my ($f, $r, @all) = @_; @all[0, 1, 3] }],
+		'its context became full' => [qr/its context became full and was replaced by a summary, .* --since DAY/, sub { my ($f, $r, @all) = @_; (@all[0 .. 2], { type => 'system', subtype => 'compact_boundary' }, $summary, $all[3]) }],
+		'its context became full, in an older form' => [qr/its context became full/, sub { my ($f, $r, @all) = @_; (@all[0 .. 2], $summary, $all[3]) }],
 		'the session wrote to it' => [qr/wrote to the agent after its first prompt/, sub { my ($f, $r, @all) = @_; (@all[0 .. 2], asked('You forgot the discount'), $all[3]) }],
 		'the transcript is not whole' => [qr/could not be read to its end/, sub { my ($f, $r, @all) = @_; @all[0 .. 2] }],
 	);
@@ -90,6 +100,9 @@ subtest 'only a blind writer counts' => sub {
 		is($requirements, undef, 'and no requirements');
 		like(scalar run_script('next.pl', '', '--data', data(), '--project', $dir), qr/^Not used: the report of requirements-writer, .*$why.*Prompt for spec-sync:requirements-writer/ms, 'the next step says so');
 	}
+	unlike((writer_ends($broken{'its context became full'}[1]))[1], qr/wrote to the agent/, 'a summary is no message of the main session');
+	like((writer_ends(sub { my ($f, $r, @all) = @_; (@all[0, 1], gives('t1', lines("$f/part-01.md", 1, 5)), reads('t2', "$f/part-01.md"), gives('t2', lines("$f/part-01.md", 6, 99)), $all[3]) }))[1], qr/^Used: yes$/m, 'a part read in two steps');
+	like((writer_ends(sub { my ($f, $r, @all) = @_; (@all[0, 1], gives('t1', 'a form without numbers'), $all[3]) }))[1], qr/^Used: yes$/m, 'an unknown form of a whole file is no reason');
 	(undef, $kept, $requirements) = writer_ends(sub { my ($f, $r, @all) = @_; (@all[0 .. 2], ends('Nothing here.')) }, last_assistant_message => 'Nothing here.');
 	like($kept, qr/^Used: no, it holds no requirement/m);
 	is($requirements, undef);

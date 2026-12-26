@@ -12,7 +12,7 @@ use File::Temp ();
 use lib dirname(__FILE__) . '/../../scripts';
 use SpecSync::Json qw(encode decode);
 
-our @EXPORT = qw(project git commit_file write_file read_file session said claude tool stamp run_script script gather intent run_of data report agent_stops home);
+our @EXPORT = qw(project git commit_file write_file read_file session said claude calls tool chain stamp run_script script gather intent run_of data report agent_stops home);
 my $SCRIPTS = File::Spec->rel2abs(dirname(__FILE__) . '/../../scripts');
 
 # Not "my": no sub uses it, so it would be deleted at once.
@@ -102,11 +102,31 @@ sub claude {
 		content => [{ type => 'text', text => $text }] }, %more };
 }
 
+# A call of a tool by Claude.
+sub calls {
+	my ($time, $name, $id) = @_;
+	return { type => 'assistant', timestamp => stamp($time), message => { role => 'assistant', stop_reason => 'tool_use',
+		content => [{ type => 'tool_use', id => $id // 't1', name => $name, input => {} }] } };
+}
+
 # The result of a tool: its text, and what the program noted beside it.
 sub tool {
 	my ($time, $text, $note, %more) = @_;
-	return { type => 'user', timestamp => stamp($time), toolUseResult => $note,
-		message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => 't1', content => $text }] }, %more };
+	my %block = (type => 'tool_result', tool_use_id => delete $more{id} // 't1', content => $text, delete $more{error} ? (is_error => 1) : ());
+	return { type => 'user', timestamp => stamp($time), toolUseResult => $note, message => { role => 'user', content => [\%block] }, %more };
+}
+
+# Gives records ids, each following the one before it, or the one that "after"
+# names. "id" names a record, "after => undef" begins a conversation.
+my $ids = 0;
+sub chain {
+	my $last;
+	return map {
+		my %record = %$_;
+		my $up = exists $record{after} ? delete $record{after} : $last;
+		$last = delete $record{id} // 'u' . ++$ids;
+		{ uuid => $last, parentUuid => $up, %record };
+	} @_;
 }
 
 sub script { return "$SCRIPTS/$_[0]" }

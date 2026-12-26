@@ -5,7 +5,8 @@
 # agent's own transcript whether the report counts:
 #
 # - nobody wrote to the agent after its first prompt;
-# - the requirements-writer read the whole intent and nothing else. Claude Code
+# - the requirements-writer read the whole intent and nothing else, and its
+#   context was not replaced by a summary on the way. Claude Code
 #   cannot take the project away from an agent that may read files, so this is
 #   proved afterwards: what cannot be proved does not count.
 
@@ -15,7 +16,7 @@ use FindBin ();
 use lib $FindBin::Bin;
 use POSIX ();
 use SpecSync::Json qw(decode);
-use SpecSync::Project qw(own_run list keep create);
+use SpecSync::Project qw(own_run list slurp create);
 use SpecSync::Run qw(prompt_shape requirements);
 use SpecSync::Text qw(mask);
 
@@ -39,6 +40,8 @@ my @against;
 push @against, 'the transcript of the agent could not be read to its end' if !whole($seen);
 push @against, 'the main session wrote to the agent after its first prompt' if @{ $seen->{prompts} } > 1;
 push @against, 'the report is empty' if $report !~ /\S/;
+push @against, 'its context became full and was replaced by a summary, so it wrote without all entries before it: gather less, with --since DAY and a journal of the decisions before that day, or let a model with a larger context read it'
+	if $agent eq 'requirements-writer' && $seen->{compacted};
 push @against, blindness($seen->{calls}) if $agent eq 'requirements-writer';
 push @against, 'it holds no requirement in the form "### R1 | ..."'
 	if $agent eq 'requirements-writer' && !@{ (requirements($report, {}))[0] };
@@ -65,20 +68,38 @@ sub blindness {
 	my ($calls) = @_;
 	my (@against, %read);
 	for my $call (@$calls) {
-		my ($tool, $input, $failed) = @$call;
+		my ($tool, $input, $failed, $result) = @$call;
 		next if $tool eq 'SubagentHandback';
 		my ($where, $file) = $tool eq 'Read' ? own_run($input->{file_path}) : ();
 		if (defined $where && lc $where eq lc $run && index(lc $file, lc "$rest/") == 0) {
-			$read{ lc substr $file, length "$rest/" } = 1 if !$failed;
+			my $lines = $read{ lc substr $file, length "$rest/" } ||= {};
+			next if $failed;
+			# Read gives each line its number. A result in another form counts
+			# as the whole file if no part of it was asked for.
+			my @numbers = ($result // '') =~ /^\s*(\d+)(?:\t|\xe2\x86\x92)/mg;
+			$lines->{$_} = 1 for @numbers;
+			$lines->{all} = 1 if !@numbers && !defined $input->{offset} && !defined $input->{limit};
+			$lines->{pages} = 1;
 		}
 		else { push @against, "it used $tool outside its folder" . (defined $input->{file_path} ? ": $input->{file_path}" : '') }
 	}
-	my @unread = grep { !$read{ lc $_ } } map { s{.*/}{}r } list("$run/$rest", qr/^[^.]/);
+	my @unread = map { unread($_, $read{ lc $_ }) } map { s{.*/}{}r } list("$run/$rest", qr/^[^.]/);
 	push @against, 'it did not read ' . join ', ', @unread if @unread;
 	return @against;
 }
 
-# { prompts, calls: [tool, input, failed], report, handed, all, commits }
+# What of a file was never shown to the agent. Of a PDF only the file, as the
+# result does not tell the number of its pages.
+sub unread {
+	my ($name, $seen) = @_;
+	return $name if !$seen || !%$seen;
+	return if $seen->{all} || $name =~ /\.pdf\z/i;
+	my $count = (slurp("$run/$rest/$name") // '') =~ tr/\n//;
+	my @missing = grep { !$seen->{$_} } 1 .. $count or return;
+	return "$name from line $missing[0], " . @missing . " of its $count lines";
+}
+
+# { prompts, calls: [tool, input, failed, result], report, handed, all, commits, compacted }
 sub transcript {
 	my ($file) = @_;
 	my %seen = (prompts => [], calls => [], report => '', all => '', commits => 0);
@@ -96,13 +117,16 @@ sub transcript {
 			next;
 		}
 		my $message = $record->{message};
-		next if ref $message ne 'HASH' || ($record->{type} // '') !~ /^(?:user|assistant)\z/;
+		$seen{compacted} = 1 if $record->{isCompactSummary} || ($record->{subtype} // '') eq 'compact_boundary';
+		next if $record->{isCompactSummary} || ref $message ne 'HASH' || ($record->{type} // '') !~ /^(?:user|assistant)\z/;
 		my $content = $message->{content};
 		my @blocks = ref $content eq 'ARRAY' ? grep { ref eq 'HASH' } @$content : { type => 'text', text => $content // '' };
 		my $text = join "\n", map { $_->{text} // '' } grep { ($_->{type} // '') eq 'text' } @blocks;
 		if ($record->{type} eq 'user') {
-			for (grep { ($_->{type} // '') eq 'tool_result' && $_->{is_error} && $call{ $_->{tool_use_id} // '' } } @blocks) {
-				$call{ $_->{tool_use_id} }[2] = 1;
+			for my $result (grep { ($_->{type} // '') eq 'tool_result' && $call{ $_->{tool_use_id} // '' } } @blocks) {
+				my $given = $result->{content};
+				@{ $call{ $result->{tool_use_id} } }[2, 3] = ($result->{is_error} ? 1 : 0,
+					ref $given eq 'ARRAY' ? join "\n", map { $_->{text} // '' } grep { ref eq 'HASH' } @$given : $given);
 			}
 			push @{ $seen{prompts} }, $text if $text =~ /\S/ && !$record->{isMeta};
 			next;
@@ -110,7 +134,7 @@ sub transcript {
 		$seen{all} .= $text;
 		for my $block (grep { ($_->{type} // '') eq 'tool_use' } @blocks) {
 			my $input = ref $block->{input} eq 'HASH' ? $block->{input} : {};
-			push @{ $seen{calls} }, $call{ $block->{id} // '' } = [$block->{name} // '?', $input, 0];
+			push @{ $seen{calls} }, $call{ $block->{id} // '' } = [$block->{name} // '?', $input, 1];
 			if (($block->{name} // '') eq 'SubagentHandback' && defined $input->{message}) {
 				$seen{report} = $input->{message};
 				$seen{handed} = 1;

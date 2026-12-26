@@ -2,6 +2,7 @@ use strict;
 use warnings;
 use FindBin ();
 use lib "$FindBin::Bin/lib";
+use POSIX ();
 use Test::More;
 use Sandbox;
 use SpecSync::Json qw(decode);
@@ -43,6 +44,52 @@ subtest 'one line of time' => sub {
 	like(intent(gather($dir, '--decisions', 'docs/decisions.md')), qr/## J1 \| the entries have days of their own \| recorded decisions.*\n\n~ ## 2026-03-01 Old\n/, 'the journal of decisions');
 };
 
+subtest 'documents that would change the order of decisions' => sub {
+	my $dir = project('late');
+	commit_file($dir, '02 09:00', 'code.js', "x\n");
+	session($dir, 'aaaaaaaa-1', said('05 10:00', 'In dollars'), said('06 10:00', 'No, in euros'));
+	commit_file($dir, '07 09:00', 'brief.md', "In dollars\n");
+	my $printed = gather($dir, '--doc', 'brief.md');
+	like($printed, qr/^Note: brief\.md has a day after the first message, so it overrides .*Ask the user .*--doc brief\.md=DAY$/m, 'a brief that was committed late is reported');
+	$printed = gather($dir, '--doc', 'brief.md=2026-03-01');
+	unlike($printed, qr/after the first message/, 'and settled by its day');
+	like(intent($printed), qr/## D1 .*## M1 /s);
+
+	commit_file($dir, '08 09:00', 'old-notes.md', join '', map { "Line $_ about dollars and cents\n" } 1 .. 20);
+	unlink "$dir/old-notes.md";
+	commit_file($dir, '09 09:00', 'new-notes.md', join '', map { "Line $_ about dollars and cents\n" } 1 .. 11, map { "x$_" } 1 .. 9);
+	$printed = gather($dir, '--doc', 'new-notes.md=2026-03-01');
+	like(intent($printed), qr/~ Line x1 about/, 'a similar file that was deleted is not the first version');
+	unlike($printed, qr/older name/);
+	git($dir, 'mv', 'brief.md', 'idea.md');
+	commit_file($dir, '10 09:00', 'idea.md');
+	like(gather($dir, '--doc', 'idea.md=2026-03-01'), qr/^  read under its older name brief\.md: .*\@COMMIT/m, 'a renamed one is, and that is said');
+};
+
+subtest 'how much there is to read' => sub {
+	my $dir = project('much');
+	session($dir, 'aaaaaaaa-1', claude('05 09:59', 'word ' x 700), said('05 10:00', 'yes'));
+	write_file("$dir/big.md", 'x' x 99 . "\n");
+	my $printed = gather($dir, '--doc', 'big.md=2026-03-01');
+	like($printed, qr/^To read: 5 KB\. Words of the user: 1 KB, of Claude before them: 4 KB, documents and pasted text: 1 KB$/m, 'and whose words');
+	unlike($printed, qr/much for one reader/);
+	write_file("$dir/big.md", join "", map { "x" x 99 . "\n" } 1 .. 4000);
+	like(gather($dir, '--doc', 'big.md=2026-03-01'), qr/^Note: this is much for one reader, .*--since DAY/m, 'before the agent starts');
+};
+
+subtest 'old runs' => sub {
+	my $dir = project('old');
+	session($dir, 'aaaaaaaa-1', said('05 10:00', 'Go'));
+	my $first = run_of(gather($dir));
+	my ($store) = $first =~ m{^(.*)/};
+	my $day = sub { return POSIX::strftime('%Y%m%d-%H%M%S', localtime(time - $_[0] * 86_400)) };
+	my %run = map { $_ => "$store/run-" . $day->($_) . '-abcd' } 29, 31;
+	write_file("$_/intent-abcdefgh/part-01.md", 'x') for values %run;
+	write_file("$store/other-20200101-000000-abcd/x", 'x');
+	like(gather($dir), qr/^Deleted: 1 run\(s\) of this project older than 30 days/m, 'are deleted, as they hold messages');
+	is_deeply([map { -e $_ ? 1 : 0 } $run{29}, $run{31}, $first, "$store/other-20200101-000000-abcd"], [1, 0, 1, 1], 'and nothing else');
+};
+
 subtest 'what is refused or not found' => sub {
 	my $dir = project('empty');
 	like(gather($dir), qr/^Nothing to read: no message of the user in 0 session/, 'no intent is said, not invented');
@@ -68,9 +115,9 @@ subtest 'keys, long texts and other alphabets' => sub {
 	is(scalar(grep { length > 41_000 } @parts), 0, 'that one call can read');
 	like($parts[0], qr/\(Part 1 of ${\scalar @parts}: go on with part-02\.md\.\)\n\z/, 'each names the next');
 	like($got, qr/^~ Line 3000 of/m, 'and nothing of a document is lost');
-	like($got, qr/cut here: 40000 more characters/, 'a very long message is cut, and says so');
+	like($got, qr/cut here: 20000 more characters/, 'a very long message is cut, and says so');
 	ok(utf8::decode($got), 'no letter is cut in half');
-	is(scalar(grep { !/^(?:[|>~]( |$)|$|#|\(Part|Claude's words|Pasted|The first char|    )/ } split /\n/, $got), 0, 'every line of others is marked, also a very long one');
+	is(scalar(grep { !/^(?:[|>~]( |$)|$|#|\(Part|Claude's words|Pasted|The first char|A message marked|    )/ } split /\n/, $got), 0, 'every line of others is marked, also a very long one');
 };
 
 subtest 'PDF' => sub {

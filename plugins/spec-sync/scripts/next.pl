@@ -17,7 +17,7 @@ use SpecSync::Text qw(local_time);
 umask 077;
 binmode STDOUT;
 
-# Requirements for one agent. With more it begins to skim.
+# Requirements or findings for one agent. With more it begins to skim.
 my $BATCH = 15;
 
 my %want = options("next.pl --data FOLDER --project DIR [--run RUN]\n", 'data=s', 'project=s', 'run=s');
@@ -73,7 +73,10 @@ if (@settle && !defined $state->{checks}) {
 my %checked = map { $_ => 1 } ($state->{checks} // '') =~ /\b([RS]\d+)\b/g;
 my @doubt = grep { !$state->{refuted}{$_} && ($state->{tried}{"refute $_"} // 0) < 2 && (serious($rows{$_}) || $checked{$_}) } @order;
 if (@doubt) {
-	print "\nPrompt for spec-sync:refuter, exactly:\nMaterial: $run\nFindings: ", join(', ', @doubt), "\n";
+	print "\nStart these agents at the same time.\n" if @doubt > $BATCH;
+	while (my @part = splice @doubt, 0, $BATCH) {
+		print "\nPrompt for spec-sync:refuter, exactly:\nMaterial: $run\nFindings: ", join(', ', @part), "\n";
+	}
 	exit 0;
 }
 

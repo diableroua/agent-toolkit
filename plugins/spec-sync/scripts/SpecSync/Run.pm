@@ -45,7 +45,8 @@ sub entries {
 }
 
 # Returns the requirements of a text in their order, and what is wrong with
-# them: a source that does not exist, or a decision "replaced" by an older one.
+# them: a source that does not exist or is no decision, or a decision
+# "replaced" by an older one.
 sub requirements {
 	my ($text, $sources) = @_;
 	my (@requirements, @wrong, %seen);
@@ -60,6 +61,7 @@ sub requirements {
 		push @wrong, "$id names no source" if !@from;
 		push @wrong, map { "$id names the source $_, which does not exist" } grep { !$sources->{$_} } @from, @replaced;
 		push @wrong, "$id has no check" if $body !~ /^\s*[-*]*\s*\**Checks?\b/m;
+		push @wrong, "$id comes only from $from[0], which the user left by going back" if @from && !grep { !($sources->{$_} || {})->{left} } @from;
 		my @times = sort { $b <=> $a } grep { defined } map { $sources->{$_}{time} } grep { $sources->{$_} } @from;
 		push @wrong, map { "$id lets an older source replace the newer $_" }
 			grep { @times && defined $sources->{$_}{time} && $sources->{$_}{time} > $times[0] } grep { $sources->{$_} } @replaced;

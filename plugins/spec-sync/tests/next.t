@@ -24,6 +24,9 @@ subtest 'later decisions replace earlier ones, never the other way' => sub {
 	is_deeply($wrong->(requirement(1, 'x', from => 'D1, M1', replaces => 'M2')), ['R1 lets an older source replace the newer M2']);
 	is_deeply($wrong->(requirement(1, 'x', from => 'J1', replaces => 'M2')), [], 'a journal has days of its own');
 	is_deeply($wrong->(requirement(1, 'x', from => 'M7')), ['R1 names the source M7, which does not exist']);
+	$sources->{M3} = { time => 400, left => 1 };
+	is_deeply($wrong->(requirement(1, 'x', from => 'M3')), ['R1 comes only from M3, which the user left by going back']);
+	is_deeply($wrong->(requirement(1, 'x', from => 'M3, M1')), [], 'it may be named beside another');
 	is_deeply($wrong->("### R1 | x\nText\n", requirement(1, 'again')), ['R1 names no source', 'R1 has no check', 'R1 is there twice']);
 	is_deeply([map { $_->{id} } @{ (requirements("## **R1**: a\n- **From:** M1\n#### R2 - b\n### Other\n", $sources))[0] }], ['R1', 'R2'], 'small differences of form do not lose one');
 };
@@ -85,6 +88,16 @@ subtest 'from the first step to the differences' => sub {
 	is(read_file("$run/answers.md"), "1 documents\n\n2 drop\n", 'answers come in several messages');
 	like(save('requirements', 'mine'), qr/^Usage/, 'the requirements are not for the main session to write');
 	like(next_step(0, '', '--run', home()), qr/There is no run/, 'only folders of the plugin');
+};
+
+subtest 'many findings go to several refuters' => sub {
+	my $run = run_of(gather($dir));
+	write_file("$run/requirements.md", join '', map { requirement($_, "Title $_") } 1 .. 17);
+	report($run, 'requirement-checker', 'Requirements: ' . join(', ', map { "R$_" } 1 .. 17), join "\n", map { "### R$_ | project: not met | spec: same | major | x" } 1 .. 17);
+	report($run, 'surplus-finder', '', '### S1 | nobody asked | major | Mails');
+	is_deeply([prompts(next_step())], ['refuter', 'Findings: ' . join(', ', map { "R$_" } 1 .. 15), 'refuter', 'Findings: R16, R17, S1'], 'as many as the checkers get');
+	report($run, 'refuter', 'Findings: ' . join(', ', map { "R$_" } 1 .. 15), join "\n", map { "### R$_ | confirmed" } 1 .. 15);
+	is_deeply([prompts(next_step())], ['refuter', 'Findings: R16, R17, S1'], 'and the rest is still open when one has ended');
 };
 
 subtest 'nothing serious needs no refuter' => sub {

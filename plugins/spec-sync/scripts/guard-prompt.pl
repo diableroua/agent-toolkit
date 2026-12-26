@@ -16,7 +16,8 @@ exit 0 if $input !~ /spec-sync:/;
 my $call = eval { decode($input) } or exit 0;
 my $args = $call->{tool_input};
 exit 0 if ref $args ne 'HASH';
-my ($agent) = ($args->{subagent_type} // '') =~ /^spec-sync:([\w-]+)\z/ or exit 0;
+# Another marketplace can have a plugin with this name and agents of its own.
+my ($agent) = ($args->{subagent_type} // '') =~ /^spec-sync:(requirements-writer|requirement-checker|surplus-finder|refuter)\z/ or exit 0;
 my @fine = prompt_shape($agent, $args->{prompt} // '');
 exit 0 if @fine;
 
