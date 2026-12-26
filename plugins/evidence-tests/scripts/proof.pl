@@ -13,14 +13,18 @@
 # stays on it. mutate.pl --proof ID adds verdicts.
 #
 # A rule is proven when a mutant of it was KILLED and the mutated file is still
-# the same, and no other mutant of it only SURVIVED. One with rules below it and
-# no mutant of its own is only their heading. A proof has passed when at least
-# one rule is proven and every other one was left open by name.
+# the same, and no other mutant of it only SURVIVED. Of each command the last
+# verdict on a mutant counts. A rule with rules below it and no mutant of its own
+# is only their heading. A proof has passed when at least one rule is proven and
+# every other one was left open by name.
 #
 # The result is a line in evidence-tests/results.tsv in the git directory that
 # all worktrees share: time, status (passed or failed), base, head, tree, branch
 # and words. Base and head are commits, tree is the files as they are now, the
 # uncommitted ones included. The last line for the same head and tree counts.
+# It never covers more than the tests have seen: nothing is recorded on another
+# branch, for an audit or a range at another commit, or as passed when a file has
+# changed since the last mutation run.
 
 use strict;
 use warnings;
@@ -28,14 +32,13 @@ my $umask;
 BEGIN { $umask = umask }
 use Digest::MD5 qw(md5_hex);
 use File::Basename qw(dirname);
-use File::Copy ();
 use File::Path ();
 use File::Spec ();
 use File::Temp ();
 use Getopt::Long ();
 
 require(File::Spec->rel2abs(dirname(__FILE__)) . '/mutate.pl');
-# What git writes into the repository keeps the rights that it usually gets.
+# The results are not private to this plugin.
 umask $umask;
 
 my @USUAL = ('main', 'master', 'trunk');
@@ -50,28 +53,6 @@ my $data = data($opt{data});
 exit($what eq 'begin' ? begin($which // '') : !defined $which ? usage() : $what eq 'rules' ? add_rules($which) : $what eq 'result' ? result($which) : usage());
 
 sub usage { die "Usage: proof.pl --data DIR begin [uncommitted | branch | A..B | audit] | rules ID | result ID [--open \"NUMBER: REASON\"]...\n" }
-
-# Runs git in a folder. Returns its lines, or nothing when it failed.
-sub git {
-	my ($dir, @args) = @_;
-	# Before the locale changes: it decides how names with other letters are read.
-	$dir = native($dir);
-	local $ENV{GIT_OPTIONAL_LOCKS} = 0;
-	local $ENV{LC_ALL} = 'C';
-	open my $saved, '>&', \*STDERR or return;
-	open STDERR, '>', File::Spec->devnull or return;
-	my $pid = open my $pipe, '-|', 'git', '-C', $dir, '-c', 'core.quotepath=off', @args;
-	open STDERR, '>&', $saved;
-	return if !$pid;
-	binmode $pipe;
-	my @lines = <$pipe>;
-	close $pipe;
-	return if $?;
-	s/\r?\n\z// for @lines;
-	return wantarray ? @lines : $lines[0] // '';
-}
-
-sub commit { return scalar git($_[0], 'rev-parse', '--verify', '--quiet', "$_[1]^{commit}") }
 
 sub begin {
 	my ($target) = @_;
@@ -92,7 +73,7 @@ sub begin {
 	my ($id) = $folder =~ /(\w+)\z/;
 	my $number = 0;
 	keep("$folder/rules", join '', map { 'P' . ++$number . "\t$_\n" } @asked);
-	keep("$folder/state", fields(top => real($top), common => $common, base => $base, branch => scalar(git($top, 'symbolic-ref', '--quiet', '--short', 'HEAD')) // ''));
+	keep("$folder/state", fields(top => real($top), common => $common, base => $base, head => $head, fixed => $target eq 'audit' || $target =~ /\.\./ ? $target : '', branch => scalar(git($top, 'symbolic-ref', '--quiet', '--short', 'HEAD')) // ''));
 	my $commits = git($top, 'rev-list', '--count', "$base..$head");
 	print "Proof: $id\n";
 	print $target eq 'audit' ? "An audit covers no change: its result is kept beside the present commit.\n"
@@ -108,7 +89,7 @@ sub base {
 	if ($target =~ /^(.+?)\.\.(\.?)(.*)\z/) {
 		my ($from, $to) = (commit($top, $1), commit($top, $3 eq '' ? 'HEAD' : $3));
 		die "Cannot find both ends of $target.\n" if !$from || !$to;
-		die "$3 is not part of what is checked out here, and the tests run on that. Check it out first.\n" if !defined git($top, 'merge-base', '--is-ancestor', $to, $head);
+		die "$3 is not the commit that is checked out here, and the tests run on that one. Check it out first, in a worktree if you like.\n" if $to ne $head;
 		return $2 ? scalar git($top, 'merge-base', $from, $to) : $from;
 	}
 	die "\"$target\" is none of: uncommitted, branch, A..B, audit.\n" if $target !~ /^(?:branch)?\z/;
@@ -149,25 +130,29 @@ sub add_rules {
 }
 
 # The state of every rule: [number, text, whether it is proven, words], without
-# the last two for a heading.
+# the last two for a heading. Before them the files that the last run has seen.
 sub judged {
 	my ($id, $top) = @_;
 	my (%by, %void, %now);
+	my $seen = '';
 	for (split /\n/, read_file(proof_folder($id) . '/verdicts') // '') {
-		my (undef, $rule, $verdict, $file, $content, $change, $name) = split /\t/;
+		my (undef, $rule, $verdict, $file, $content, $change, $name, $tree, $command) = split /\t/;
+		# A test that has failed has run.
+		$seen = $tree if $verdict eq 'KILLED';
 		$now{$file} //= md5_hex(read_file("$top/$file") // '');
 		if ($now{$file} ne $content) { $void{$rule}{$file} = 1; next }
 		my $mutant = $by{$rule}{"$file $change"} //= { name => $name };
-		$mutant->{ lc $verdict } = 1;
+		$mutant->{by}{$command} = $verdict;
 	}
 	my @rules = map { $_->[1] } sort { $a->[0] cmp $b->[0] } map { [join('', map { sprintf '%09d', $_ } $_->[0] =~ /\d+/g), $_] } rules($id);
 	my @judged;
 	for (@rules) {
 		my ($number, $text) = @$_;
 		my @mutants = values %{ $by{$number} || {} };
-		my $killed = grep { $_->{killed} } @mutants;
+		my $says = sub { my ($mutant, $verdict) = @_; return scalar grep { $_ eq $verdict } values %{ $mutant->{by} } };
+		my $killed = grep { $says->($_, 'KILLED') } @mutants;
 		# Killed by one test file and not noticed by another is killed.
-		my @alive = sort map { $_->{name} } grep { $_->{survived} && !$_->{killed} } @mutants;
+		my @alive = sort map { $_->{name} } grep { $says->($_, 'SURVIVED') && !$says->($_, 'KILLED') } @mutants;
 		if (!@mutants && !$void{$number} && grep { index($_->[0], "$number.") == 0 } @rules) { push @judged, [$number, $text]; next }
 		push @judged, [$number, $text, $killed && !@alive,
 			@alive ? 'survived: ' . join('; ', @alive)
@@ -175,25 +160,32 @@ sub judged {
 				: $void{$number} ? 'nothing that counts: ' . join(', ', sort keys %{ $void{$number} }) . ' has changed since'
 				: 'no mutant was killed'];
 	}
-	return @judged;
+	return ($seen, @judged);
 }
+
+# What stands in the way of a result, or ''.
+sub in_the_way {
+	my ($state) = @_;
+	for (jobs()) {
+		my ($run) = grep { %$_ } record_of($_, 'record'), record_of($_, 'run');
+		return 'a mutation run on ' . native($run->{path} // '?') . ' is at work or has left its mutant there. Run mutate.pl --recover first'
+			if $run && folded($run->{project} // '') eq folded($state->{top});
+	}
+	my $why = moved($state, $state->{top});
+	return $why && "the proof began $why. Begin a new one for what is here now";
+}
+
+sub not_recorded { print "Not recorded: $_[0].\n"; return 3 }
 
 sub result {
 	my ($id) = @_;
 	my $state = record_of(proof_folder($id), 'state');
 	my $top = $state->{top};
-	for (jobs()) {
-		my ($run) = grep { %$_ } record_of($_, 'record'), record_of($_, 'run');
-		next if !$run || folded($run->{project} // '') ne folded($top);
-		print 'Not recorded: a mutation run on ' . native($run->{path} // '?') . " is at work or has left its mutant there. Run mutate.pl --recover first.\n";
-		return 3;
-	}
-	my $branch = git($top, 'symbolic-ref', '--quiet', '--short', 'HEAD') // '';
-	if ($branch ne $state->{branch}) {
-		print "Not recorded: the proof began on the branch \"$state->{branch}\", and now $top is on \"$branch\".\n";
-		return 3;
-	}
-	my @rules = judged($id, $top);
+	my $why = in_the_way($state);
+	return not_recorded($why) if $why;
+	my $head = commit($top, 'HEAD') // die "Not recorded: git cannot read the present commit.\n";
+	my $tree = tree($top) // die "Not recorded: git cannot read the present files.\n";
+	my ($seen, @rules) = judged($id, $top);
 	my %open;
 	for (@{ $opt{open} }) {
 		my ($number, $reason) = /^\s*(P\d+(?:\.\d+)*)\s*:\s*(.*\S)/s or die "--open needs a number and a reason, like \"P2.1: the reason\", not \"$_\".\n";
@@ -211,35 +203,27 @@ sub result {
 	}
 	print "There is no rule on the list.\n" if !@rules;
 
-	my $head = commit($top, 'HEAD') // die "Not recorded: git cannot read the present commit.\n";
-	my $tree = tree($top) // die "Not recorded: git cannot read the present files.\n";
+	if ($passed && $seen ne $tree) {
+		my @files = git($top, 'diff', '--name-only', '--no-renames', $seen, $tree);
+		my $more = @files > 5 ? ' and ' . (@files - 5) . ' more' : '';
+		splice @files, 5 if @files > 5;
+		return not_recorded('changed since the last mutation run of this proof: ' . join(', ', @files) . "$more. Run a mutant again, so that the tests run with it");
+	}
+	# What was judged is what is named, and no mutant is in it.
+	# The files first: a run that starts after that does not matter any more.
+	my $same = (tree($top) // '') eq $tree && (commit($top, 'HEAD') // '') eq $head;
+	$why = in_the_way($state) || !$same && 'files have changed meanwhile. Try again';
+	return not_recorded($why) if $why;
+	# An audit covers no change: a commit of files that are not committed yet is one.
+	my $files = $state->{fixed} eq 'audit' && $tree ne git($top, 'rev-parse', 'HEAD^{tree}') ? '' : $tree;
 	my $words = "$proven proven" . join '', map { "; open $_->[0] $_->[1]" . (defined $open{ $_->[0] } ? " ($open{$_->[0]})" : '') } @open;
 	$words =~ s/[\t\r\n]+/ /g;
 	my $status = $passed ? 'passed' : 'failed';
 	my $file = "$state->{common}/evidence-tests/results.tsv";
 	File::Path::make_path(dirname($file));
-	add($file, join("\t", int time, $status, $state->{base}, $head, $tree, $branch, $words) . "\n");
+	add($file, join("\t", int time, $status, $state->{base}, $head, $files, $state->{branch}, $words) . "\n");
 	print "Recorded as $status: $proven of " . @single . ' proven'
 		. (@open ? ', ' . (grep { defined $open{ $_->[0] } } @open) . ' left open by name, ' . (grep { !defined $open{ $_->[0] } } @open) . ' open' : '')
-		. '. It counts for commit ' . substr($head, 0, 10) . " and for a commit of exactly the present files.\n";
+		. '. It counts for commit ' . substr($head, 0, 10) . (length $files ? " and for a commit of exactly the present files.\n" : ", not for the uncommitted changes.\n");
 	return $passed ? 0 : 1;
-}
-
-# The files as they are now, untracked ones included, as a git tree. Works on a
-# copy of the index, so what the user has staged stays as it is.
-sub tree {
-	my ($top) = @_;
-	my $index = git($top, 'rev-parse', '--path-format=absolute', '--git-path', 'index') // return undef;
-	my $folder = File::Temp->newdir;
-	my $copy = "$folder/index";
-	if (-e $index) {
-		File::Copy::copy($index, $copy);
-		# Git compares the times of files with that of the index: a newer copy
-		# would hide an edit made in the same second as the last git command.
-		my $time = int((stat $index)[9]);
-		utime $time, $time, $copy;
-	}
-	local $ENV{GIT_INDEX_FILE} = native($copy);
-	return undef if !defined git($top, 'add', '-A', '.');
-	return scalar git($top, 'write-tree');
 }

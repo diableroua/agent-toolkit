@@ -41,6 +41,7 @@ use Cwd ();
 use Digest::MD5 qw(md5_hex);
 use Fcntl qw(:flock);
 use File::Basename qw(dirname);
+use File::Copy ();
 use File::Path qw(make_path);
 use File::Spec ();
 use File::Temp ();
@@ -70,7 +71,7 @@ my $SOME_TESTS = qr/\b[1-9]\d*[ ](?:tests?|specs?|examples?|passed|passing|asser
 	|^ok[ ]+\d+\b|^ok\s+\S+\s+(?:[\d.]+s|\(cached\))(?![^\n]*\[no[ ]tests)/xim;
 
 my %opt = (seconds => 60, wait => 5);
-my ($running, $path, $project, $job, @mutants, $original, $stopped);
+my ($running, $path, $project, $job, @mutants, $original, $tree, $stopped);
 my ($green, $changed) = ('', 0);
 my $parent = getppid;
 
@@ -97,6 +98,8 @@ sub main {
 			die "Nothing was changed: \"$_->{name}\" does not begin with the number of a rule of this proof (" . join(', ', sort keys %is) . ").\n"
 				if !$is{ $_->{rule} // '' };
 		}
+		my $why = moved(record_of(proof_folder($opt{proof}), 'state'), $project);
+		die "Nothing was changed: the proof began $why.\n" if $why;
 	}
 	die "$opt{file} is one file under several names (hard links), like a package in a shared store. It is not changed.\n"
 		if (stat $path)[3] > 1;
@@ -119,6 +122,7 @@ sub main {
 	unlink "$job/stop";
 	keep("$job/run", fields(path => $path, project => $project, given => $opt{file}, session => $ENV{CLAUDE_CODE_SESSION_ID} // '', proof => $opt{proof} // '', built => $opt{build} // ''));
 	$original = read_file($path) // die "Cannot read $opt{file}: $!\n";
+	if (defined $opt{proof}) { $tree = tree($project) // die "Nothing was changed: git cannot read the files of $project.\n" }
 	my $result = run_all();
 	unlink "$job/run";
 	return $result;
@@ -206,11 +210,12 @@ sub proof_folder {
 sub rules { return map { [split /\t/, $_, 2] } split /\n/, read_file(proof_folder($_[0]) . '/rules') // '' }
 
 # Keeps a verdict. The file is known by its place in the project and by its
-# content, so a change after this makes the verdict void.
+# content, so a change after this makes the verdict void. The tree holds all
+# files that the tests have run with.
 sub keep_verdict {
 	my ($mutant, $verdict) = @_;
 	my $place = index($path, "$project/") == 0 ? substr $path, 1 + length $project : $path;
-	my @fields = (int time, $mutant->{rule}, $verdict, $place, md5_hex($original), md5_hex("$mutant->{old}\0$mutant->{new}"), $mutant->{name}, "@ARGV");
+	my @fields = (int time, $mutant->{rule}, $verdict, $place, md5_hex($original), md5_hex("$mutant->{old}\0$mutant->{new}"), $mutant->{name}, $tree, "@ARGV");
 	s/[\t\r\n]+/ /g for @fields;
 	add(proof_folder($opt{proof}) . '/verdicts', join("\t", @fields) . "\n");
 }
@@ -220,6 +225,66 @@ sub add {
 	my ($file, $text) = @_;
 	open my $out, '>>:raw', $file or die "Cannot write $file: $!\n";
 	write_all($out, $text) == length $text && close $out or die "Cannot write $file: $!\n";
+}
+
+# Runs git in a folder. Returns its lines, or nothing when it failed.
+sub git {
+	my ($dir, @args) = @_;
+	# Before the locale changes: it decides how names with other letters are read.
+	$dir = native($dir);
+	local $ENV{GIT_OPTIONAL_LOCKS} = 0;
+	local $ENV{LC_ALL} = 'C';
+	open my $saved, '>&', \*STDERR or return;
+	open STDERR, '>', File::Spec->devnull or return;
+	# What git writes into the repository keeps the rights that it usually gets.
+	my $own = umask $umask;
+	my $pid = open my $pipe, '-|', 'git', '-C', $dir, '-c', 'core.quotepath=off', @args;
+	umask $own;
+	open STDERR, '>&', $saved;
+	return if !$pid;
+	binmode $pipe;
+	my @lines = <$pipe>;
+	close $pipe;
+	return if $?;
+	s/\r?\n\z// for @lines;
+	return wantarray ? @lines : $lines[0] // '';
+}
+
+sub commit { return scalar git($_[0], 'rev-parse', '--verify', '--quiet', "$_[1]^{commit}") }
+
+# The files as they are now, untracked ones included, as a git tree. Works on a
+# copy of the index, so what the user has staged stays as it is.
+sub tree {
+	my ($top) = @_;
+	my $index = git($top, 'rev-parse', '--path-format=absolute', '--git-path', 'index') // return undef;
+	my $folder = File::Temp->newdir;
+	my $copy = "$folder/index";
+	if (-e $index) {
+		File::Copy::copy($index, $copy);
+		# Git compares the times of files with that of the index: a newer copy
+		# would hide an edit made in the same second as the last git command.
+		my $time = int((stat $index)[9]);
+		utime $time, $time, $copy;
+	}
+	local $ENV{GIT_INDEX_FILE} = native($copy);
+	return undef if !defined git($top, 'add', '-A', '.');
+	return scalar git($top, 'write-tree');
+}
+
+# Why the folder is not as it was when a proof began, or ''. What another
+# worktree, branch or commit shows says nothing about this one.
+sub moved {
+	my ($state, $top) = @_;
+	return 'in ' . native($state->{top}) . ', and this is ' . native($top) if folded($top) ne folded($state->{top});
+	my $branch = git($top, 'symbolic-ref', '--quiet', '--short', 'HEAD') // '';
+	my ($was, $is) = map { length $_ ? "on the branch \"$_\"" : 'without a branch' } $state->{branch}, $branch;
+	return "$was, and now $top is $is" if $was ne $is;
+	my $head = commit($top, 'HEAD') // '';
+	return 'at the commit ' . substr($state->{head}, 0, 10) . ", and now $top is at " . substr($head, 0, 10)
+		if ($branch eq '' || $state->{fixed}) && $head ne $state->{head};
+	return "at a commit that is not in the branch any more: the history of $top was rewritten"
+		if !defined git($top, 'merge-base', '--is-ancestor', $state->{head}, $head);
+	return '';
 }
 
 sub refuse {
@@ -490,12 +555,14 @@ sub not_restored {
 sub recover_all {
 	my (@said, $failed);
 	my $here = folded(project_of(real(Cwd::getcwd())));
+	# Once, because every run that is at work is asked about.
+	my $ended = ($opt{hook} // '') eq 'SubagentStop' && defined $opt{stop} ? ended_agent() : undef;
 	for my $job (grep { -e "$_/record" || -e "$_/run" } jobs()) {
 		my $lock = locked("$job/lock", 0);
 		my $run = record_of($job, 'run');
 		my $name = native($run->{path} // '?');
 		my $near = folded($run->{project} // '') eq $here;
-		my $asked = !$lock && defined $opt{stop} && not_needed($run, $near);
+		my $asked = !$lock && defined $opt{stop} && not_needed($run, $near, $ended);
 		if ($asked) {
 			eval { keep("$job/stop", '') };
 			$lock = locked("$job/lock", $opt{wait});
@@ -541,7 +608,7 @@ sub recover_all {
 # them. The end of an agent ends its own: its history names the proof, or it
 # works in the same project and names this script and the file.
 sub not_needed {
-	my ($run, $near) = @_;
+	my ($run, $near, $ended) = @_;
 	return 1 if $opt{stop} eq 'all';
 	return ($run->{proof} // '') eq $opt{proof} if defined $opt{proof};
 	my $session = $ENV{CLAUDE_CODE_SESSION_ID} // '';
@@ -549,14 +616,19 @@ sub not_needed {
 	return 0 if $session eq '' ? $opt{hook} : ($run->{session} // '') ne $session;
 	return $near if !$opt{hook};
 	return 1 if $opt{hook} ne 'SubagentStop';
-	require JSON::PP;
-	my $call = eval { JSON::PP->new->utf8->decode(do { local $/; <STDIN> }) } or return 0;
-	my ($file, $dir) = map { my $bytes = $_ // return 0; utf8::encode($bytes); $bytes } @$call{qw(agent_transcript_path cwd)};
-	my $history = read_file($file) // return 0;
+	my ($dir, $history) = @{ $ended // return 0 };
 	return index($history, $run->{proof}) >= 0 if length($run->{proof} // '');
 	return 0 if !works_in($dir, $run->{project} // '');
 	(my $given = $run->{given} // return 0) =~ s/([\\"])/\\$1/g;
 	return index($history, 'mutate.pl') >= 0 && index($history, $given) >= 0;
+}
+
+# The folder and the history of the agent that has ended, as a hook is told.
+sub ended_agent {
+	require JSON::PP;
+	my $call = eval { JSON::PP->new->utf8->decode(do { local $/; <STDIN> }) } or return undef;
+	my ($file, $dir) = map { my $bytes = $_ // return undef; utf8::encode($bytes); $bytes } @$call{qw(agent_transcript_path cwd)};
+	return [$dir, read_file($file) // return undef];
 }
 
 # Without git a project is the folder where the run was started.

@@ -27,21 +27,28 @@ It costs time and money, so it is not for every change. It is worth it where a m
 
 What was asked for gets numbers (P1, P2), and the agent adds the rules that it finds below them. `scripts/mutate.pl` keeps each verdict, and `scripts/proof.pl` judges by these, not by what the agent says:
 
-- A rule is **proven** when a wrong version of the code made a test fail with the expected words, no other wrong version for this rule went unnoticed, and the file that was broken is still the same.
+- A rule is **proven** when a wrong version of the code made a test fail with the expected words, no other wrong version for this rule went unnoticed, and the file that was broken is still the same. When the same wrong version is tried again with the same command, the last verdict counts.
 - A proof has **passed** when at least one rule is proven and every other one is left open by name, with a reason. You decide what is left open. Otherwise it has **failed**.
 
-Each result is a line in `evidence-tests/results.tsv` in the git directory, which all worktrees share and which is not part of the history. Other tools can read it. The fields are separated by tabs:
+Nothing is recorded that the tests have not seen:
+
+- A proof belongs to the folder and the branch in which it began. Runs in another worktree or on another branch are refused, and so is a result while the folder is on another one. Without a branch, and for an audit or a range, it belongs to the commit: record it before you commit the tests, or begin a new one.
+- A range has to end at the commit that is checked out.
+- It passes only when no file has changed since the last run in which a wrong version was noticed. Tests can be committed after that run, but after any other commit or edit a wrong version has to be tried again.
+- An edit or a run that comes while the result is judged stops it.
+
+Each result is a line in `evidence-tests/results.tsv` in the git directory, which all worktrees share and which is not part of the history. To know the files, git stores their contents as loose objects at each run and result, and removes them in time. Other tools can read the results. The fields are separated by tabs:
 
 | Field | |
 | :- | :- |
 | time | seconds since 1970 |
 | status | `passed` or `failed` |
 | base, head | commits: the proof covers what lies between them |
-| tree | the files as they were, uncommitted ones included. A later commit with exactly these files is covered too |
+| tree | the files as they were, uncommitted ones included. A later commit with exactly these files is covered too. Empty for an audit beside uncommitted changes, which it does not cover |
 | branch | |
 | words | how many rules are proven, and the open ones with their reasons |
 
-The last line for the same head and tree counts. The result of an audit has the same commit as base and head, because it covers no change. What the result does not say: that the list of rules is complete, that all other tests are green, or that a test was not weakened after its run. The list is shown to you for that reason.
+The last line for the same head and tree counts. The result of an audit has the same commit as base and head, because it covers no change. What the result does not say: that the list of rules is complete, that all other tests are green, or that a test was not weakened between two runs. The list is shown to you for that reason.
 
 ## How it learns about your project
 

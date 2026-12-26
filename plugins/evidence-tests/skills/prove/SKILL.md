@@ -24,7 +24,7 @@ A refund is never larger than the payment.
 END_OF_ASKED
 ```
 
-TARGET is `uncommitted`, a range `A..B`, `branch` or `audit`; leave it out when none was named. Between the marks stands what was asked for by name, one task or rule in a line, in the words of the user or the plan and complete; nothing if nothing was named. It prints a `Proof:` number and the list. If it says that a result cannot be kept, go on without the number and without the commands that need it.
+TARGET is `uncommitted`, a range `A..B` that ends at the commit that is checked out, `branch` or `audit`; leave it out when none was named. Between the marks stands what was asked for by name, one task or rule in a line, in the words of the user or the plan and complete; nothing if nothing was named. It prints a `Proof:` number and the list. If it says that a result cannot be kept, go on without the number and without the commands that need it.
 
 Start one `evidence-tests:test-engineer`. Its prompt holds only:
 
@@ -51,6 +51,8 @@ It ends a run that is still at work and puts the file back. If it says `NOT REST
 `perl "${CLAUDE_PLUGIN_ROOT}/scripts/proof.pl" --data "${CLAUDE_PLUGIN_DATA}" result ID`
 
 It judges every rule on the list by the runs that it has seen, not by the report, and keeps `passed` or `failed` with the present commit and files. Passed means: at least one rule is proven, and every other one is left open by name. Add `--open "NUMBER: reason"` for a rule only when the user has decided to leave it open, or when all that survived is a mutant that no allowed input can tell from the right code, and you have checked the reason yourself. A bug or a missing test is no such reason.
+
+Run it at once, before you edit or commit anything. `Not recorded` means that there is no result, and why: a run is at work, the folder is on another branch or commit, or files have changed since the last run. If it asks for a mutant again, start the agent for that; for another commit or branch begin a new proof. Never undo a change of the user to get a result.
 
 ## 3. Show
 

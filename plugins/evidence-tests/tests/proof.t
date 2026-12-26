@@ -101,6 +101,16 @@ subtest 'only a kill counts' => sub {
 	mutate_for($dir, $id, mutant('<= 10', '<= 11', undef, 'P1 the eleventh is allowed'));
 	like((proof($dir, '', 'result', $id))[0], qr/^P1 .*: OPEN, survived: P1 the eleventh is allowed$/m, 'a kill does not hide another mutant that survives');
 
+
+	($id) = begin($dir, "The tenth is allowed\n");
+	mutate_for($dir, $id, $GOOD);
+	write_file("$dir/check.pl", 'print "ok 1\n";');
+	mutate_for($dir, $id, $GOOD);
+	like((proof($dir, '', 'result', $id))[0], qr/^P1 .*: OPEN, survived: P1 the tenth is refused$/m, 'nor a kill of the same command before its test was weakened');
+	write_file("$dir/check.pl", $CHECK);
+	mutate_for($dir, $id, $GOOD);
+	is((proof($dir, '', 'result', $id))[1], 0, 'the last run of a command counts');
+
 	($out, $code) = mutate_for($dir, $id, mutant('<= 10', '< 10', 'BROKEN', 'the tenth is refused'));
 	ok($code && $out =~ /does not begin with the number of a rule of this proof \(P1\)/, 'a mutant without its rule is refused');
 	for ('P11', 'P1a', 'P1.1x', 'P1.1') {
@@ -159,6 +169,7 @@ subtest 'what it covers' => sub {
 	is($base->('', "$other..limit"), $other, 'with two points from its first commit');
 	is($base->('', "$other...limit"), $main, 'with three from where the two parted');
 	is($base->("The limit\n", 'audit'), $head, 'an audit covers no commit');
+	$base->('', 'branch');
 	unlike(git($dir, 'cat-file', '-p', 'HEAD^{tree}'), qr/new\.pl/, 'a new file is not in the commit');
 	like(git($dir, 'cat-file', '-p', last_result($dir)->[4]), qr/new\.pl/, 'but in the files of the result');
 	is(git($dir, 'status', '--porcelain'), '?? new.pl', 'and stays unstaged');
@@ -166,9 +177,9 @@ subtest 'what it covers' => sub {
 	git($dir, 'commit', '-q', '-m', 'New');
 	is(git($dir, 'rev-parse', 'HEAD^{tree}'), last_result($dir)->[4], 'a commit of these files has the files of the result');
 
-	write_file("$dir/.gitignore", "*.log\n");
+	write_file("$dir/.gitignore", "input\nsaid\n*.log\n");
 	write_file("$dir/kept.log", "1\n");
-	git($dir, 'add', '-A', '-f');
+	git($dir, 'add', '-f', 'kept.log', '.gitignore');
 	git($dir, 'commit', '-q', '-m', 'Log');
 	$base->('');
 	is(git($dir, 'show', last_result($dir)->[4] . ':kept.log'), '1', 'also one that is ignored and kept all the same');
@@ -186,7 +197,7 @@ subtest 'what it covers' => sub {
 
 	git($dir, 'checkout', '-q', 'main');
 	my ($id, $out) = begin($dir, '', 'main..limit');
-	ok(!$id && $out =~ /not part of what is checked out/, 'a range that is not checked out is refused');
+	ok(!$id && $out =~ /is not the commit that is checked out/, 'a range that is not checked out is refused');
 	($id, $out) = begin($dir, '', 'gone..HEAD');
 	ok(!$id && $out =~ /^Cannot find both ends of gone\.\.HEAD/, 'or has an end that nobody knows');
 	($id, $out) = begin($dir, '', 'src/limit');
@@ -203,6 +214,143 @@ subtest 'what it covers' => sub {
 	git($dir, 'update-ref', 'refs/remotes/origin/develop', $first);
 	git($dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/develop');
 	is($base->('', 'branch'), $first, 'the remote says which branch is the default one');
+};
+
+subtest 'only where it began' => sub {
+	my $dir = repo();
+	git($dir, 'branch', 'other');
+	git($dir, 'worktree', 'add', '-q', '-b', 'second', "$dir two");
+	# A test that notices nothing here, and a good one over there.
+	write_file("$dir/check.pl", 'print "ok 1\n";');
+	my ($id) = begin($dir, "The tenth is allowed\n");
+	my $refused = sub {
+		my ($where, $why, $name) = @_;
+		my ($out, $code) = mutate_for($where, $id, $GOOD);
+		ok($code && $out =~ /^Nothing was changed: the proof began $why/, $name) or diag $out;
+	};
+	$refused->("$dir two", qr/in .*, and this is .* two\.$/m, 'another worktree does not count');
+	git($dir, 'stash', '-q');
+	git($dir, 'checkout', '-q', 'other');
+	$refused->($dir, qr/on the branch "limit", and now .* is on the branch "other"\.$/m, 'nor does another branch');
+	git($dir, 'checkout', '-q', 'limit');
+	isnt((proof($dir, '', 'result', $id))[1], 0, 'and nothing of it is proven');
+
+	git($dir, 'checkout', '-q', '--detach');
+	($id) = begin($dir, "The tenth is allowed\n");
+	mutate_for($dir, $id, $GOOD);
+	is((proof($dir, '', 'result', $id))[1], 0, 'without a branch');
+	git($dir, 'commit', '-q', '--allow-empty', '-m', 'Another');
+	$refused->($dir, qr/at the commit \w{10}, and now .* is at \w{10}\.$/m, 'it is the commit that counts');
+	my ($out, $code) = proof($dir, '', 'result', $id);
+	ok($code == 3 && $out =~ /^Not recorded: the proof began at the commit/, 'also for the result');
+};
+
+subtest 'no more than the tests have seen' => sub {
+	my $dir = repo();
+	my $count = sub { scalar(() = (read_file("$dir/.git/evidence-tests/results.tsv") // '') =~ /\n/g) };
+	my $not = sub {
+		my ($id, $why, $name) = @_;
+		my $before = $count->();
+		my ($out, $code) = proof($dir, '', 'result', $id);
+		ok($code == 3 && $out =~ /^Not recorded: $why/m && $count->() == $before, $name) or diag $out;
+	};
+	my $commit = sub { write_file("$dir/$_[0]", $_[1]); git($dir, 'add', '-A'); git($dir, 'commit', '-q', '-m', "Change $_[0]") };
+
+	for my $target ('audit', 'main..HEAD') {
+		my ($id) = begin($dir, "The tenth is allowed\n", $target);
+		mutate_for($dir, $id, $GOOD);
+		is((proof($dir, '', 'result', $id))[1], 0, "$target: recorded");
+		is(last_result($dir)->[4], git($dir, 'rev-parse', 'HEAD^{tree}'), "$target: with its files");
+		$commit->('unrelated.pl', "# $target\n");
+		$not->($id, qr/the proof began at the commit/, "$target: not with a commit that came later");
+		isnt((mutate_for($dir, $id, $GOOD))[1], 0, "$target: whose tests would be for nothing");
+	}
+	my ($id, $out) = begin($dir, "The limit\n", 'main..HEAD~1');
+	ok(!$id && $out =~ /HEAD~1 is not the commit that is checked out/, 'a range that ends earlier is refused');
+
+	write_file("$dir/notes.md", "Not committed\n");
+	($id) = begin($dir, "The tenth is allowed\n", 'audit');
+	mutate_for($dir, $id, $GOOD);
+	is((proof($dir, '', 'result', $id))[1], 0, 'an audit beside uncommitted changes');
+	is_deeply([@{ last_result($dir) }[1 .. 4]], ['passed', (git($dir, 'rev-parse', 'HEAD')) x 2, ''], 'does not cover them');
+
+	($id) = begin($dir, "The tenth is allowed\n", 'branch');
+	write_file("$dir/new_test.pl", "# a test\n");
+	mutate_for($dir, $id, $GOOD);
+	SKIP: {
+		skip 'rights are different here', 1 if $WINDOWS;
+		is_deeply([grep { ((stat)[2] & 0777) != (0777 & ~umask) } glob "'$dir/.git/objects'/??"], [], 'what git stores for a run has the usual rights');
+	}
+	git($dir, 'add', '-A');
+	git($dir, 'commit', '-q', '-m', 'Tests');
+	is((proof($dir, '', 'result', $id))[1], 0, 'on a branch the tests can be committed before');
+	is(last_result($dir)->[3], git($dir, 'rev-parse', 'HEAD'), 'and are covered');
+	$commit->('unrelated.pl', "# later\n");
+	$not->($id, qr/changed since the last mutation run of this proof: unrelated\.pl\./, 'a later commit is not');
+	mutate_for($dir, $id, $GOOD, 'true');
+	$not->($id, qr/changed since the last mutation run of this proof/, 'a run in which no test fails does not help');
+	mutate_for($dir, $id, $GOOD);
+	is((proof($dir, '', 'result', $id))[1], 0, 'until the tests have run with it');
+	write_file("$dir/unrelated.pl", "# not committed\n");
+	$not->($id, qr/changed since the last mutation run of this proof: unrelated\.pl\./, 'nor is an edit');
+	mutate_for($dir, $id, $GOOD);
+	git($dir, 'reset', '-q', '--soft', 'main');
+	git($dir, 'commit', '-q', '-a', '-m', 'All in one');
+	$not->($id, qr/the proof began at a commit that is not in the branch any more/, 'nor a history that was rewritten');
+};
+
+subtest 'while it is recorded' => sub {
+	# A git that lets something happen before it reads the files for the n-th time.
+	my $dir = repo();
+	my ($id) = begin($dir, "The tenth is allowed\n");
+	mutate_for($dir, $id, $GOOD);
+	chomp(my $git = `sh -c 'command -v git'`);
+	mkdir "$top/bin";
+	write_file("$top/bin/git", qq{#!/bin/sh\ncase " \$* " in *" add -A "*) echo >>"\$COUNT"; if [ "\$(wc -l <"\$COUNT")" -eq "\$AT" ]; then sh "\$EVENT"; fi;; esac\nexec "$git" "\$@"\n});
+	chmod 0755, "$top/bin/git";
+	local $ENV{PATH} = "$top/bin:$ENV{PATH}";
+	local $ENV{COUNT} = "$top/count";
+	local $ENV{EVENT} = "$top/event";
+	my $job = "$data/running/" . 'a' x 32;
+	my %event = (
+		'an edit' => "echo '# edited' >>'$dir/limit.pl'\n",
+		'a mutation run' => "mkdir '$job'; echo 'project=$dir' >'$job/run'\n",
+	);
+	for my $what (sort keys %event) {
+		my $met = 0;
+		for my $at (1 .. 9) {
+			write_file("$top/event", $event{$what} . "echo >'$top/met'\n");
+			unlink "$top/count", "$top/met";
+			local $ENV{AT} = $at;
+			my ($out, $code) = proof($dir, '', 'result', $id);
+			last if !-e "$top/met";
+			$met++;
+			isnt($code, 0, "$what before the files are read for the $at. time: not passed") or diag $out;
+			write_file("$dir/limit.pl", $LIMIT);
+			unlink "$job/run";
+			rmdir $job;
+		}
+		ok($met, 'it happened');
+	}
+	is((proof($dir, '', 'result', $id))[1], 0, 'and without all that it has');
+
+	# Somebody else adds a line in the moment before the write.
+	write_file("$top/Other.pm", <<'END');
+package Other;
+BEGIN {
+	*CORE::GLOBAL::syswrite = sub {
+		my ($out, $text, $length, $at) = @_;
+		if ($text =~ /\tpassed\t/) { open my $file, '>>:raw', $ENV{RESULTS} or die; print $file "another line\n"; close $file }
+		return CORE::syswrite($out, $text, $length, $at);
+	};
+}
+1;
+END
+	local $ENV{RESULTS} = "$dir/.git/evidence-tests/results.tsv";
+	write_file($ENV{RESULTS}, "an old line\n");
+	(my $script = $SCRIPT) =~ s/mutate\.pl\z/proof.pl/;
+	system "'$^X' '-I$top' -MOther '$script' --data '$data' result $id >/dev/null 2>&1";
+	like(read_file($ENV{RESULTS}), qr/\Aan old line\nanother line\n\d+\tpassed\t.*\n\z/, 'a result is added to those of others');
 };
 
 subtest 'when it is not recorded' => sub {
@@ -280,6 +428,18 @@ subtest 'two proofs at once in two worktrees' => sub {
 	run($two, '', '--recover', '--stop', '--proof', $first);
 	is(read_file("$one/limit.pl"), $LIMIT, 'so does its number, from any folder');
 	waitpid $pid, 0;
+
+	# Both at work. Whichever the hook finds first, it knows whose agent has ended.
+	for my $case ([$one, $first, $two, $second], [$two, $second, $one, $first]) {
+		my ($mine, $id, $other, $its) = @$case;
+		my %pid = map { $_->[0] => start($_->[0], $GOOD, '--proof', $_->[1], '--file', 'limit.pl', '--', $^X, 'wait.pl') } [$mine, $id], [$other, $its];
+		ok(wait_for(sub { !grep { read_file("$_/limit.pl") !~ /< 10/ } $one, $two }), 'two are at work');
+		$end->($id, 5);
+		is(read_file("$mine/limit.pl"), $LIMIT, 'the end of an agent ends its run');
+		ok(read_file("$other/limit.pl") =~ /< 10/ && !(my @asked = glob "'$data/running'/*/stop"), 'and not the other one');
+		run($top, '', '--recover', '--stop', 'all');
+		waitpid $_, 0 for values %pid;
+	}
 
 	is((mutate_for($one, $first, $GOOD))[1], 0);
 	is((proof($two, '', 'result', $first))[1], 0, 'the first has its result, asked for from the other folder');
