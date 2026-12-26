@@ -71,12 +71,85 @@ subtest 'edits at many moments' => sub {
 	}
 	my @lost = map { sprintf '%.2f s', $_->[3] } grep { read_file("$_->[0]/limit.pl") ne "my own words\n" } @runs;
 	# One may meet the instant between the last look and the write, which no
-	# program can close. Any other mistake loses many.
+	# program can close. This is a rough check: the next two are strict.
 	cmp_ok(scalar @lost, '<', 2, "no edit is lost, whenever it is saved: @lost");
 	my %codes = map { $_->[4] => 1 } @runs;
 	cmp_ok(scalar(keys %codes), '>', 1, 'the edits met different parts of the run: ' . join ' ', sort keys %codes);
 	run($top, '', '--recover');
 	unlink glob "'$data/running'/*/*";
+};
+
+subtest 'an edit at every wait' => sub {
+	# In one process, whose waits do not wait: the n-th saves an edit. The time of
+	# the file lies ahead, so each write has to wait as long as it ever does.
+	write_file("$top/waits.pl", <<'END');
+my ($script, $data) = splice @ARGV, 0, 2;
+require $script;
+my ($first, $at, $write, $wait, $met);
+my $replace = \&main::replace;
+no warnings;
+*main::replace = sub { $write++; $wait = 0; utime 2e9, 2e9, $_[0]; $replace->(@_) };
+*main::sleep = sub {
+	return select undef, undef, undef, $_[0] if (caller 1)[3] ne 'main::replace' && (caller 2)[3] ne 'main::replace';
+	if (++$wait == $at && $write == $first) {
+		$met = 1;
+		open my $out, '>:raw', 'limit.pl';
+		print $out "my own words\n";
+	}
+	utime 2e9, 2e9, 'limit.pl';
+};
+open my $say, '>&', \*STDOUT;
+open my $text, '<:raw', 'limit.pl';
+my $original = join '', <$text>;
+for (1, 2) {
+	($first, $at) = ($_, 0);
+	do {
+		$at++;
+		open my $out, '>:raw', 'limit.pl';
+		print $out $original;
+		close $out;
+		utime 2e9, 2e9, 'limit.pl';
+		unlink glob "'$data/running'/*/*";
+		($write, $met) = (0, 0);
+		close STDIN;
+		open STDIN, '<', 'input';
+		open STDOUT, '>', 'said';
+		@ARGV = ('--data', $data, '--file', 'limit.pl', '--', 'true');
+		main::main();
+		open my $in, '<:raw', 'limit.pl';
+		print $say "$first $at ", (join('', <$in>) eq "my own words\n" ? 'kept' : 'LOST'), "\n" if $met;
+	} while $met;
+}
+END
+	my $dir = project();
+	write_file("$dir/input", mutant('<= 10', '< 10'));
+	my @said = split /\n/, `cd '$dir' && '$^X' '$top/waits.pl' '$SCRIPT' '$data' 2>&1`;
+	is_deeply([grep { !/^[12] \d+ kept\z/ } @said], [], 'none is lost');
+	for my $case ([1, 'when the mutant goes in'], [2, 'when it is taken out']) {
+		my $count = grep { /^$case->[0] / } @said;
+		cmp_ok($count, '>', 40, "$case->[1]: $count waits, an edit at each");
+	}
+	unlink glob "'$data/running'/*/*";
+};
+
+subtest 'the instant that is left' => sub {
+	require $SCRIPT;
+	no warnings 'redefine';
+	my ($looked, $shortest) = (0, 9);
+	my $whole = \&main::write_all;
+	local *main::write_all = sub {
+		my $took = time - $looked;
+		$shortest = $took if $took < $shortest;
+		return $whole->(@_);
+	};
+	my $file = project() . '/limit.pl';
+	for (1 .. 40) {
+		write_file($file, $LIMIT);
+		utime 1, 1, $file;
+		main::replace($file, sub { $looked = time; 1 }, "$LIMIT# $_\n", 1);
+	}
+	# The shortest: any other may have met a busy moment of the computer.
+	cmp_ok($shortest, '<', 0.002, sprintf 'between the look and the write there is nothing else to do: %.2f ms', $shortest * 1000);
 };
 
 # A run that was killed with its mutant in the file.
@@ -340,8 +413,8 @@ subtest 'one run for a file' => sub {
 	rmdir "$dir/.git";
 	mkdir "$dir/lib";
 	rename "$dir/limit.pl", "$dir/lib/limit.pl";
-	write_file("$dir/lib/wait.pl", "open my \$in, '<', '$dir/lib/limit.pl'; sleep 20 if !grep { /<= 10/ } <\$in>;");
-	my $pid = start($dir, mutant('<= 10', '< 10'), '--file', 'lib/limit.pl', '--', $^X, 'lib/wait.pl');
+	write_file("$dir/lib/wait.pl", "open my \$in, '<', '$dir/lib/limit.pl'; sleep 300 if !grep { /<= 10/ } <\$in>;");
+	my $pid = start($dir, mutant('<= 10', '< 10'), '--file', 'lib/limit.pl', '--seconds', 300, '--', $^X, 'lib/wait.pl');
 	ok(wait_for(sub { read_file("$dir/lib/limit.pl") =~ /< 10/ }), 'the mutant is in the file');
 	my @names = (["$dir/lib", 'limit.pl']);
 	push @names, ["$dir/lib", 'LIMIT.PL'], [other_name("$dir/lib"), 'limit.pl'] if $WINDOWS;

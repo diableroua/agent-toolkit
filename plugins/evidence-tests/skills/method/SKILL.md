@@ -34,7 +34,18 @@ Never: a snapshot of a large object, a check for "defined" or "no error" where t
 
 ## 3. The map
 
-List the rules first, from their sources, before you read the tests, so that a rule without a test is noticed. Then find for each rule the tests (`file:line`) and give one verdict:
+List the rules first, from their sources, before you read the tests, so that a rule without a test is noticed. If your prompt has a `Proof:` number, put them on its list now, numbered below the line of the list that they belong to (`P2.1` under `P2`; these are not the numbers of tasks in a plan), or with a new number if to none:
+
+```
+perl "${CLAUDE_PLUGIN_ROOT}/scripts/proof.pl" --data "${CLAUDE_PLUGIN_DATA}" rules ID <<'END_OF_RULES'
+P1.1 An order of exactly the limit is accepted (docs/spec.md, Limits)
+P1.2 One more is refused
+END_OF_RULES
+```
+
+They cannot be taken off it, so write only rules with a source that this work is to prove; what is asked but nowhere stated is a question for the report. One rule is one line, a rule with several edges is several.
+
+Then find for each rule the tests (`file:line`) and give one verdict:
 
 - **proven**: independent oracle, deterministic, and seen to fail under a minimal mutation of this rule;
 - **weak**: a test is there, but it survives a mutation, repeats the code, or checks only that something exists;
@@ -59,8 +70,9 @@ if count >= limit:
 END_OF_MUTANTS
 ```
 
+- With a proof number add `--proof ID`, and begin the name of each mutant with the number of the rule that it breaks: `<<<<<<< P1.1 the limit itself is refused`. The script keeps the verdicts, and only `KILLED` proves a rule there, so give every mutant its words. When the file changes afterwards, run its mutants again.
 - The old text must be in the file exactly once. After `>>>>>>>` stand words that only the right failure prints; words that the green run prints too, such as the bare name of a test, are refused. Several blocks for one file may follow each other. Run it with the Bash tool, from the folder where the tests run; a command with `cd` or `&&` goes in as one quoted argument. For compiled code add `--build "COMMAND"`; the script also builds once more at the end, without a mutant.
-- Give the tool call more time than all runs together. Do not run it in the background, and do not end your work while one is running. After any call that broke off or was moved to the background, and once before your report, run `perl "${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl" --data "${CLAUDE_PLUGIN_DATA}" --recover --stop`. If it says `NOT RESTORED`, your report begins with that.
+- Give the tool call more time than all runs together. Do not run it in the background, and do not end your work while one is running. After any call that broke off or was moved to the background, and once before your report, run `perl "${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl" --data "${CLAUDE_PLUGIN_DATA}" --recover --stop`, with `--proof ID` if you have one. It ends your runs and no others. If it says `NOT RESTORED`, your report begins with that.
 - `KILLED` counts only if the output shows the broken rule. Code that does not build or load, a timeout, and a failure elsewhere are no kill: choose another mutation.
 - `SURVIVED`: the test is weak, or the mutant is **equivalent**, which means no allowed input can show a difference. Name such a mutant with the reason; if you cannot give one, it is not equivalent. If everything survives, break the function outright once, to see that the tests run this code at all.
 - If a program or a watcher is running from the project folder, it would pick up the mutant. Then work in a copy of the project outside it.

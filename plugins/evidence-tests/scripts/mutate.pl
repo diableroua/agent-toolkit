@@ -3,14 +3,17 @@
 # Breaks a file on purpose, one small change at a time, runs the tests on each
 # wrong version, and puts the file back byte for byte.
 #
-#   mutate.pl --data DIR --file FILE [--seconds 60] [--build COMMAND] [--tests-ran] -- COMMAND < MUTANTS
-#   mutate.pl --data DIR --recover [--stop [all]] [--wait SECONDS] [--hook EVENT]
+#   mutate.pl --data DIR --file FILE [--proof ID] [--seconds 60] [--build COMMAND] [--tests-ran] -- COMMAND < MUTANTS
+#   mutate.pl --data DIR --recover [--stop [all]] [--proof ID] [--wait SECONDS] [--hook EVENT]
 #
 # --tests-ran is for a green run whose output is wrongly taken for one without
 # tests.
 #
-# --stop also ends the runs of this session that are still at work, and
-# --stop all those of every session.
+# --stop also ends the runs that are still at work: those of the given proof, or
+# those of this session in this folder, and --stop all every one.
+#
+# With --proof every verdict is kept for proof.pl, which numbers the rules. The
+# name of a mutant then begins with the number of the rule that it breaks.
 #
 # MUTANTS are blocks like this one. The old text must be in the file exactly
 # once. The last line may hold words that the right failure prints:
@@ -48,8 +51,8 @@ use Time::HiRes qw(time sleep);
 
 my $umask = umask 077;
 
-my $USAGE = "Usage: mutate.pl --data DIR --file FILE [--seconds 60] [--build COMMAND] [--tests-ran] -- COMMAND < MUTANTS\n"
-	. "       mutate.pl --data DIR --recover [--stop [all]]\n";
+my $USAGE = "Usage: mutate.pl --data DIR --file FILE [--proof ID] [--seconds 60] [--build COMMAND] [--tests-ran] -- COMMAND < MUTANTS\n"
+	. "       mutate.pl --data DIR --recover [--stop [all]] [--proof ID]\n";
 my $BUILD_AGAIN = ' Build again: what was built may still hold a mutant.';
 my $WINDOWS = $^O =~ /cygwin|msys/;
 
@@ -77,10 +80,9 @@ sub main {
 	binmode $_ for \*STDIN, \*STDOUT;
 	STDOUT->autoflush(1);
 	Getopt::Long::Configure('no_auto_abbrev', 'no_ignore_case');
-	Getopt::Long::GetOptions(\%opt, 'data=s', 'file=s', 'seconds=i', 'build=s', 'tests-ran', 'recover', 'stop:s', 'hook=s', 'wait=f') or die $USAGE;
+	Getopt::Long::GetOptions(\%opt, 'data=s', 'file=s', 'seconds=i', 'build=s', 'tests-ran', 'recover', 'stop:s', 'hook=s', 'wait=f', 'proof=s') or die $USAGE;
 	die $USAGE if !length($opt{data} // '');
-	$opt{data} =~ s{\\}{/}g if $WINDOWS;
-	$running = "$opt{data}/running";
+	$opt{data} = data($opt{data});
 	$SIG{$_} = sub { $stopped = "SIG$_[0]" } for qw(INT TERM HUP);
 	return recover_all() if $opt{recover};
 
@@ -88,6 +90,14 @@ sub main {
 	$path = whole($opt{file});
 	$project = project_of(dirname($path));
 	@mutants = read_mutants();
+	if (defined $opt{proof}) {
+		my %is = map { $_->[0] => 1 } rules($opt{proof});
+		for (@mutants) {
+			($_->{rule}) = $_->{name} =~ /^(P\d+(?:\.\d+)*)(?!\.?\w)/;
+			die "Nothing was changed: \"$_->{name}\" does not begin with the number of a rule of this proof (" . join(', ', sort keys %is) . ").\n"
+				if !$is{ $_->{rule} // '' };
+		}
+	}
 	die "$opt{file} is one file under several names (hard links), like a package in a shared store. It is not changed.\n"
 		if (stat $path)[3] > 1;
 
@@ -107,7 +117,7 @@ sub main {
 		return 3 if !$done;
 	}
 	unlink "$job/stop";
-	keep("$job/run", fields(path => $path, project => $project, given => $opt{file}, session => $ENV{CLAUDE_CODE_SESSION_ID} // '', built => $opt{build} // ''));
+	keep("$job/run", fields(path => $path, project => $project, given => $opt{file}, session => $ENV{CLAUDE_CODE_SESSION_ID} // '', proof => $opt{proof} // '', built => $opt{build} // ''));
 	$original = read_file($path) // die "Cannot read $opt{file}: $!\n";
 	my $result = run_all();
 	unlink "$job/run";
@@ -165,6 +175,7 @@ sub run_all {
 			forget($job) if $put eq 'none';
 		}
 		$count{$verdict}++;
+		keep_verdict($mutant, $verdict) if defined $opt{proof};
 		print "\n$mutant->{name}", (defined $text ? " (line $where)" : ''), ": $verdict$about\n$lines";
 	}
 	print "\n", join(', ', map { "$count{$_} $_" } sort keys %count), '. ';
@@ -174,6 +185,41 @@ sub run_all {
 	}
 	print "$opt{file} is byte for byte as it was.\n";
 	return build_again(0);
+}
+
+# The folder of the plugin's data.
+sub data {
+	my ($dir) = @_;
+	$dir =~ s{\\}{/}g if $WINDOWS;
+	$running = "$dir/running";
+	return $dir;
+}
+
+# What belongs to a proof: its rules and the verdicts.
+sub proof_folder {
+	my ($id) = @_;
+	my $folder = $running =~ s/running\z/proofs/r . "/$id";
+	die "There is no proof $id.\n" if $id !~ /^\w+\z/ || !-e "$folder/state";
+	return $folder;
+}
+
+sub rules { return map { [split /\t/, $_, 2] } split /\n/, read_file(proof_folder($_[0]) . '/rules') // '' }
+
+# Keeps a verdict. The file is known by its place in the project and by its
+# content, so a change after this makes the verdict void.
+sub keep_verdict {
+	my ($mutant, $verdict) = @_;
+	my $place = index($path, "$project/") == 0 ? substr $path, 1 + length $project : $path;
+	my @fields = (int time, $mutant->{rule}, $verdict, $place, md5_hex($original), md5_hex("$mutant->{old}\0$mutant->{new}"), $mutant->{name}, "@ARGV");
+	s/[\t\r\n]+/ /g for @fields;
+	add(proof_folder($opt{proof}) . '/verdicts', join("\t", @fields) . "\n");
+}
+
+# One write at the end of a file, as others may add their lines too.
+sub add {
+	my ($file, $text) = @_;
+	open my $out, '>>:raw', $file or die "Cannot write $file: $!\n";
+	write_all($out, $text) == length $text && close $out or die "Cannot write $file: $!\n";
 }
 
 sub refuse {
@@ -448,15 +494,17 @@ sub recover_all {
 		my $lock = locked("$job/lock", 0);
 		my $run = record_of($job, 'run');
 		my $name = native($run->{path} // '?');
-		my $asked = !$lock && defined $opt{stop} && not_needed($run);
+		my $near = folded($run->{project} // '') eq $here;
+		my $asked = !$lock && defined $opt{stop} && not_needed($run, $near);
 		if ($asked) {
 			eval { keep("$job/stop", '') };
 			$lock = locked("$job/lock", $opt{wait});
 		}
 		if (!$lock) {
 			push @said, $asked ? "The mutation run on $name was asked to stop and puts the file back when it does."
-				: "A mutation run is still at work on $name. It puts the file back itself. If nobody waits for it, end it with --recover --stop all."
-				if $asked || !$opt{hook} || $opt{hook} eq 'SessionStart' && folded($run->{project} // '') eq $here;
+				: $near ? "A mutation run is still at work on $name. It puts the file back itself. If nobody waits for it, end it with --recover --stop all."
+				: "Another mutation run is at work in another folder, on $name. It has nothing to do with this one: leave it alone."
+				if $asked || !$opt{hook} || $opt{hook} eq 'SessionStart' && $near;
 			next;
 		}
 		my ($done, $words) = recover($job);
@@ -487,22 +535,26 @@ sub recover_all {
 	return 0;
 }
 
-# Whether a run that is at work belongs to this session, and after the end of an
-# agent, to that agent: it works in the same project, not in another worktree,
-# and its history names this script and the file.
+# Whether a run that is at work is to be stopped: it belongs to the given proof,
+# or to this session and this folder, because another agent of the session may be
+# at work in another worktree. The end of the session or of its turn ends all of
+# them. The end of an agent ends its own: its history names the proof, or it
+# works in the same project and names this script and the file.
 sub not_needed {
-	my ($run) = @_;
+	my ($run, $near) = @_;
 	return 1 if $opt{stop} eq 'all';
+	return ($run->{proof} // '') eq $opt{proof} if defined $opt{proof};
 	my $session = $ENV{CLAUDE_CODE_SESSION_ID} // '';
 	# By hand there is no session. A hook that does not know its own stops nothing.
-	return !$opt{hook} if $session eq '';
-	return 0 if ($run->{session} // '') ne $session;
-	return 1 if ($opt{hook} // '') ne 'SubagentStop';
+	return 0 if $session eq '' ? $opt{hook} : ($run->{session} // '') ne $session;
+	return $near if !$opt{hook};
+	return 1 if $opt{hook} ne 'SubagentStop';
 	require JSON::PP;
 	my $call = eval { JSON::PP->new->utf8->decode(do { local $/; <STDIN> }) } or return 0;
 	my ($file, $dir) = map { my $bytes = $_ // return 0; utf8::encode($bytes); $bytes } @$call{qw(agent_transcript_path cwd)};
-	return 0 if !works_in($dir, $run->{project} // '');
 	my $history = read_file($file) // return 0;
+	return index($history, $run->{proof}) >= 0 if length($run->{proof} // '');
+	return 0 if !works_in($dir, $run->{project} // '');
 	(my $given = $run->{given} // return 0) =~ s/([\\"])/\\$1/g;
 	return index($history, 'mutate.pl') >= 0 && index($history, $given) >= 0;
 }

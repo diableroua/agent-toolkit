@@ -5,6 +5,7 @@ Tests that prove something. Each test is tied to a rule that your project states
 ```text
 /evidence-tests:prove                      tests for the uncommitted changes, or for the current branch
 /evidence-tests:prove A..B                 for a commit range
+/evidence-tests:prove the tasks marked in docs/plan.md      or tasks and rules that you name
 /evidence-tests:prove audit src/pricing    judges the tests that are there and changes nothing
 /evidence-tests:prove audit src/pricing --fix
 ```
@@ -19,6 +20,28 @@ An agent with a clean context does the work, so it goes by the rules and not by 
 | missing | no test |
 
 When a right test fails on the real code, it has found a bug: you get the input and the wrong result, and the code is not touched. It is not for raising coverage.
+
+It costs time and money, so it is not for every change. It is worth it where a mistake does harm (stored data, money, security, calculations that others rely on), and for tests that nobody has seen fail.
+
+## The result
+
+What was asked for gets numbers (P1, P2), and the agent adds the rules that it finds below them. `scripts/mutate.pl` keeps each verdict, and `scripts/proof.pl` judges by these, not by what the agent says:
+
+- A rule is **proven** when a wrong version of the code made a test fail with the expected words, no other wrong version for this rule went unnoticed, and the file that was broken is still the same.
+- A proof has **passed** when at least one rule is proven and every other one is left open by name, with a reason. You decide what is left open. Otherwise it has **failed**.
+
+Each result is a line in `evidence-tests/results.tsv` in the git directory, which all worktrees share and which is not part of the history. Other tools can read it. The fields are separated by tabs:
+
+| Field | |
+| :- | :- |
+| time | seconds since 1970 |
+| status | `passed` or `failed` |
+| base, head | commits: the proof covers what lies between them |
+| tree | the files as they were, uncommitted ones included. A later commit with exactly these files is covered too |
+| branch | |
+| words | how many rules are proven, and the open ones with their reasons |
+
+The last line for the same head and tree counts. The result of an audit has the same commit as base and head, because it covers no change. What the result does not say: that the list of rules is complete, that all other tests are green, or that a test was not weakened after its run. The list is shown to you for that reason.
 
 ## How it learns about your project
 
@@ -35,7 +58,7 @@ There is no configuration file. The agent looks in CLAUDE.md, AGENTS.md, guides,
   - By hand: `perl scripts/mutate.pl --data FOLDER --recover --stop all`, where `FOLDER` is the one in `~/.claude/plugins/data/` whose name begins with `evidence-tests`.
 - It puts a file back only if it holds exactly the mutant, or what an own write that failed has left there. Anything else may be your edit, so it stays as it is, with the mutant in it. You are then told where the original and the mutant are, how to compare them, and what to delete when the file is right. Until then no run starts in that project.
 - Tests that are red already stop it, and so does output that says that no test ran (`--tests-ran` overrules that). A mutant that does not build, a timeout, and a failure without the expected words do not count as killed. With `--build` it builds once more at the end, so that no mutant stays in what was built.
-- One run at a time in a project.
+- One run at a time in a folder. Two proofs at the same time need two git worktrees: each has its own number, and stopping or ending one leaves the other alone. Their tests must not share a port, a database or another place outside the worktree. Esc and the end of the session stop both.
 
 What it does not protect from:
 
@@ -64,7 +87,7 @@ Tried with Claude Code 2.1.357: the skill is loaded when the agent runs as a sub
 
 ## Cost
 
-Measured with Sonnet, five runs:
+Measured with Sonnet, the first five with version 0.1:
 
 | Task | Cost | Time |
 | :- | :- | :- |
@@ -72,6 +95,7 @@ Measured with Sonnet, five runs:
 | Audit of a small Python project, 8 rules and 8 tests | $0.31 | 3 minutes |
 | Audit of a small Python project whose tests take two minutes, 6 rules | $0.28 | 10 minutes |
 | Audit of one folder in a large TypeScript workspace, twice | $0.78 and $0.63 | 27 and 18 minutes |
+| Two marked tasks of a plan in a small Python project, twice | $0.33 and $0.26 | 2.5 minutes each |
 
 In the last one nearly all the time went into slow tests of other packages that ran for each surviving mutant. The method has since been told to spend at most five minutes on that. In the trial with slow tests, made afterwards, it took six.
 
@@ -79,4 +103,4 @@ In the last one nearly all the time went into slow tests of other packages that 
 
 Perl 5.14 or later, as for [change-review](../change-review/README.md#requirements), and on Windows Git Bash.
 
-`perl tests/run.pl` uses invented projects in a temporary folder and takes one to two minutes.
+`perl tests/run.pl` uses invented projects in a temporary folder and takes about two minutes, on Windows three to five. It needs git.
