@@ -6,7 +6,7 @@ user-invocable: false
 
 # Tests as evidence
 
-A test is evidence: it proves one stated rule, and fails when that rule is broken. A test that only raises coverage is a defect.
+A test is evidence: it proves one stated rule, and fails when that rule is broken. A test that only raises coverage is a defect: use coverage, if at all, to find gaps.
 
 ## 1. Know the project
 
@@ -59,8 +59,8 @@ if count >= limit:
 END_OF_MUTANTS
 ```
 
-- The old text must be in the file exactly once. After `>>>>>>>` stand words that only the right failure prints; the bare name of a test may also be printed when it passes. Several blocks for one file may follow each other. Run it with the Bash tool, from the folder where the tests run; a command with `cd` or `&&` goes in as one quoted argument. For compiled code add `--build "COMMAND"`.
-- Give the tool call more time than all runs together. After an interruption, call the script with `--data` and `--recover`.
+- The old text must be in the file exactly once. After `>>>>>>>` stand words that only the right failure prints; words that the green run prints too, such as the bare name of a test, are refused. Several blocks for one file may follow each other. Run it with the Bash tool, from the folder where the tests run; a command with `cd` or `&&` goes in as one quoted argument. For compiled code add `--build "COMMAND"`; the script also builds once more at the end, without a mutant.
+- Give the tool call more time than all runs together. Do not run it in the background, and do not end your work while one is running. After any call that broke off or was moved to the background, and once before your report, run `perl "${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl" --data "${CLAUDE_PLUGIN_DATA}" --recover --stop`. If it says `NOT RESTORED`, your report begins with that.
 - `KILLED` counts only if the output shows the broken rule. Code that does not build or load, a timeout, and a failure elsewhere are no kill: choose another mutation.
 - `SURVIVED`: the test is weak, or the mutant is **equivalent**, which means no allowed input can show a difference. Name such a mutant with the reason; if you cannot give one, it is not equivalent. If everything survives, break the function outright once, to see that the tests run this code at all.
 - If a program or a watcher is running from the project folder, it would pick up the mutant. Then work in a copy of the project outside it.
@@ -73,7 +73,7 @@ Spend little. Mutate only what the tests in question guard: one or two mutations
 
 **An audit.** The map for the given area, with mutations for the present tests. Change nothing in the project unless the task says to fix: weak tests are then rewritten, and a test that guards a real rule is never removed without a better one.
 
-Then, for tests that you wrote or changed, and in an audit for those that look as if they depended on time, order or chance: run them three times, in another order if the tool can, and with another time zone where dates matter. Reason about the clock too: midnight, the end of a month, a slow machine. Then run all tests once, and the project's own checks if you changed files.
+Then, for tests that you wrote or changed, and in an audit for those that look as if they depended on time, order or chance: run them three times, in another order if the tool can, and with another time zone where dates matter. Reason about the clock too: midnight, the end of a month, a slow machine. Then run all tests once, and the project's own checks if you changed files. Never run two full suites at the same time.
 
 **A bug.** When a right test fails on the real code, you have found one. Do not change the production code or bend the test. Mark the test as a known failure if the tool has such a mark (one that turns red when the bug is gone), with a line that names the bug; without such a mark leave it out of the suite and put it into the report. A bug seen in an audit is reported in the same way, with the input and the wrong result that you saw.
 

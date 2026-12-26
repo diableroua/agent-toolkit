@@ -28,13 +28,22 @@ There is no configuration file. The agent looks in CLAUDE.md, AGENTS.md, guides,
 
 `scripts/mutate.pl` replaces one piece of text, runs the tests with a time limit, and puts the file back. It works in your folder, because a copy would need installed dependencies and build caches of its own.
 
-- Before the first change it keeps the original outside the project, in the plugin's data folder. Afterwards it compares every byte. Git is never used for this, so uncommitted work is safe.
+- Before the first change it keeps the original outside the project, in the plugin's data folder. It writes into the file only after it has read there exactly what it expects, and it calls the file restored only after it has read it again. Git is never used for this, so uncommitted work is safe.
 - If you edit the same file meanwhile, your version stays, and it tells you where the original is.
-- If the run is interrupted, it puts the file back before it ends. If it is killed outright or the computer stops, the next run or the start of your next session does. By hand: `perl scripts/mutate.pl --data FOLDER --recover`, where `FOLDER` is the one in `~/.claude/plugins/data/` whose name begins with `evidence-tests`.
-- Tests that are red already, a mutant that does not build, a timeout, and a failure without the expected words do not count as killed.
+- If a run is stopped, the file is put back:
+  - by the run itself, after a signal, when its caller has ended, or when it is asked to stop;
+  - otherwise by a hook when an agent, a turn or the session ends, when you interrupt with Esc, and when the next session starts; by the next run in the project; and by `/evidence-tests:prove` after its agent. This also covers an agent of your own.
+  - By hand: `perl scripts/mutate.pl --data FOLDER --recover --stop all`, where `FOLDER` is the one in `~/.claude/plugins/data/` whose name begins with `evidence-tests`.
+- What cannot be put back for certain is left alone, the original stays in the data folder, and you are told where.
+- Tests that are red already, or of which none ran, stop it. A mutant that does not build, a timeout, and a failure without the expected words do not count as killed. With `--build` it builds once more at the end, so that no mutant stays in what was built.
 - One run at a time in a project.
 
-What it does not protect from: while a mutant is being tested, the file in your folder is wrong for some seconds. A development server or watcher picks it up, and so would a commit made in that moment. The time of the file changes. And the tests run with your rights, as when you run them yourself.
+What it does not protect from:
+
+- While a mutant is being tested, the file in your folder is wrong for some seconds. A development server or watcher picks it up, and so would a commit made in that moment. Do not edit the file meanwhile. An edit is kept, unless it is saved in the instant between the last look at the file and the write: usually under a tenth of a millisecond, on a busy computer up to some milliseconds.
+- If Claude Code is killed outright on Windows, a run can go on until it has tried its mutants. It puts the file back after each one. The start of the next session in this project tells you if it is still at work.
+- At the time limit it ends the tests with the programs they started. On Windows a program whose own parent has already ended can go on, and on any system one that has made itself independent, like a build daemon.
+- The time of the file changes. The tests run with your rights, as when you run them yourself.
 
 Claude Code asks before each of these commands, because the script runs whatever command it is given. If you allow `Bash(perl *mutate.pl*)`, you allow any command inside it.
 
@@ -69,4 +78,4 @@ In the last one nearly all the time went into slow tests of other packages that 
 
 Perl 5.14 or later, as for [change-review](../change-review/README.md#requirements), and on Windows Git Bash.
 
-`perl tests/run.pl` uses invented projects in a temporary folder and takes about a minute.
+`perl tests/run.pl` uses invented projects in a temporary folder and takes one to two minutes.

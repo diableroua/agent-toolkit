@@ -1,14 +1,62 @@
 {
-	"description": "Puts back a file that an interrupted mutation run has left changed",
+	"description": "Puts back a file that a stopped mutation run has left changed",
 	"hooks": {
+		"SubagentStop": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl\" --data \"${CLAUDE_PLUGIN_DATA}\" --recover --hook SubagentStop --stop",
+						"timeout": 15,
+						"onFailure": "continue"
+					}
+				]
+			}
+		],
+		"Stop": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl\" --data \"${CLAUDE_PLUGIN_DATA}\" --recover --hook Stop",
+						"timeout": 15,
+						"onFailure": "continue"
+					}
+				]
+			}
+		],
+		"Interrupt": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl\" --data \"${CLAUDE_PLUGIN_DATA}\" --recover --hook Interrupt --stop",
+						"timeout": 15,
+						"onFailure": "continue"
+					}
+				]
+			}
+		],
+		"SessionEnd": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl\" --data \"${CLAUDE_PLUGIN_DATA}\" --recover --hook SessionEnd --stop --wait 1",
+						"timeout": 15,
+						"onFailure": "continue"
+					}
+				]
+			}
+		],
 		"SessionStart": [
 			{
 				"matcher": "startup|resume",
 				"hooks": [
 					{
 						"type": "command",
-						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl\" --data \"${CLAUDE_PLUGIN_DATA}\" --recover --hook",
-						"timeout": 10,
+						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl\" --data \"${CLAUDE_PLUGIN_DATA}\" --recover --hook SessionStart",
+						"timeout": 15,
 						"onFailure": "continue"
 					}
 				]
