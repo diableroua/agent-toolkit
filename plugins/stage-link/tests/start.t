@@ -15,7 +15,10 @@ sub start {
 sub state_of { my $text = start(@_); $text =~ s/\Astage-link: this project is developed by a process[^\n]*\n?//; return $text }
 
 my $installed = "$ENV{CLAUDE_CONFIG_DIR}/plugins/installed_plugins.json";
-sub installed { write_file($installed, qq({"plugins": {"superpowers\@market": [{"scope": "user", "installPath": "C:\\\\x", "version": "$_[0]"}]}})) }
+sub installed {
+	my ($version, $project) = @_;
+	write_file($installed, JSON::PP->new->encode({ version => 2, plugins => { 'superpowers@market' => [{ scope => $project ? 'project' : 'user', $project ? (projectPath => $project) : (), version => $version }] } }));
+}
 
 subtest 'the one question' => sub {
 	installed($StageLink::Stages::TESTED);
@@ -64,10 +67,42 @@ subtest 'the one question' => sub {
 
 	unlink $installed;
 	settings('', 'settings');
-	like(start(repo(superpowers => undef)), qr/not installed yet.*for this project only.*`claude plugin install superpowers\@$StageLink::Stages::MARKET --scope project && claude plugin enable superpowers\@$StageLink::Stages::MARKET --scope project`/, 'not installed: only for this project, as an install without a scope writes into the settings of the user');
+	like(start(repo(superpowers => undef)), qr/not installed for this project yet.*for this project only.*`claude plugin install superpowers\@$StageLink::Stages::MARKET --scope project && claude plugin enable superpowers\@$StageLink::Stages::MARKET --scope project`/, 'not installed: only for this project, as an install without a scope writes into the settings of the user');
 	mkdir "$HOME/plain";
 	is(start("$HOME/plain"), '', 'outside git');
 	is_deeply(hook('start', $dir, cwd => undef), {}, 'a strange call stops nothing');
+};
+
+subtest 'an install belongs to its project' => sub {
+	my ($first, $second) = (repo(), repo(superpowers => undef));
+	(my $path = uc $first) =~ s{/}{\\}g;
+	installed($StageLink::Stages::TESTED, $path);
+	unlike(start($first), qr/not installed/, 'the project that has it');
+	git($first, 'worktree', 'add', '-q', "$first tree", '-b', 'tree');
+	settings("$first tree", 'settings.local', superpowers => 1);
+	unlike(start("$first tree"), qr/not installed/, 'and its worktree');
+	like(start($second), qr/not installed for this project yet.*By the process: `claude plugin install \S+ --scope project && claude plugin enable/, 'the second project installs it for itself');
+	settings($second, 'settings', superpowers => 1);
+	like(start($second, source => 'resume'), qr/not installed for it on this computer.*`claude plugin install superpowers\@market --scope project`/, 'a clone whose settings switch it on is told that it is missing');
+	{ local $ENV{CLAUDE_CODE_ENTRYPOINT} = 'sdk-cli'; is(start($second, source => 'resume'), '', 'not when nobody can answer') }
+	write_file("$second/.claude/settings.json", '{"enabledPlugins": {"superpowers@inline": true}}');
+	is(start($second, source => 'resume'), '', 'one from --plugin-dir is not installed at all');
+	unlink $installed;
+};
+
+subtest 'the home folder as a repository' => sub {
+	my $home = repo(superpowers => undef);
+	local $ENV{CLAUDE_CONFIG_DIR} = "$home/.claude";
+	settings($home, 'settings', superpowers => 1);
+	my $text = start($home);
+	like($text, qr/nobody has decided yet/, 'the settings of the user are no answer');
+	unlike($text, qr/superpowers\@market --scope project/, 'and the answer is not written into them');
+	commit_file($home, 'x.js', "1\n");
+	git($home, 'checkout', '-q', '-b', 'cart', 'HEAD~');
+	commit_file($home, 'cart.js', "1\n" x 100);
+	is(asked($home, 'git checkout main && git merge cart'), '', 'nor for a merge');
+	settings($home, 'settings.local', superpowers => 1);
+	like(asked($home, 'git checkout main && git merge cart'), qr/cart goes into main/, 'a local answer is one');
 };
 
 subtest 'an answer that does not reach this folder' => sub {

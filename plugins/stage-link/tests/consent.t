@@ -52,6 +52,17 @@ subtest 'on the default branch itself' => sub {
 	git($dir, 'push', '-q');
 	commit_file($dir, 'b.js', "1\n");
 	like(asked($dir, 'git push'), qr/without these stages: review\. Confirm/, 'and not for the next ones');
+
+	git($dir, 'push', '-q');
+	git($dir, 'checkout', '-q', '-b', 'cart');
+	commit_file($dir, 'cart.js', "1\n" x 100);
+	git($dir, 'checkout', '-q', 'main');
+	claude_runs($dir, qw(merge --no-ff --no-edit cart));
+	commit_file($dir, 'typo.js', "1\n");
+	script($dir, 'leave-out', 'review', 5, 'a typo');
+	like(asked($dir, 'git push'), qr/commits made on main are pushed\. Left out before with a yes: review \(a typo\)/, 'a merge that is settled does not count for the size');
+	commit_file($dir, 'c.js', "1\n" x 9);
+	like(asked($dir, 'git push'), qr/without these stages: review \(left out for up to 5 changed lines, now 10\)/, 'more commits on the default branch do');
 };
 
 subtest 'two branches at once' => sub {

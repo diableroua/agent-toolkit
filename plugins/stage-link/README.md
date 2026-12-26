@@ -63,8 +63,17 @@ Hooks guarantee that a text arrives and that a question is asked. Whether Claude
 - `git merge`, `git pull` of another branch, `git push` and `gh pr merge` are read from the command line. If something goes into the default branch and what it is cannot be read (a variable, a commit that is not here), it asks. A rebase, reset, cherry-pick or `branch -f` on the default branch is not asked about at once, but at the push.
 - A merge counts as settled when it really happened after its question. A no, or a merge you made in your own terminal, leads to the question at the push.
 - change-review asks about an unreviewed merge too. Claude Code shows one prompt with the words of whichever hook was faster, so the missing stages are also shown beside it.
-- Where nobody can answer, as in `claude -p`, Claude Code turns the question into a refusal. `STAGE_LINK=off` switches the plugin off for such runs.
+- Where nobody can answer, as in `claude -p`, Claude Code turns the question into a refusal. A `claude -p` that is started inside another session inherits its entry point, so it can still get the question at the start: start it with `STAGE_LINK=off`, which switches the plugin off.
 - "Done" means: there is a new file, a commit or a passed result. For the design and evidence-tests it can mean only that the stage was started and work went on; a failed result always counts for more.
+
+Known limits, for a later version:
+
+- A program of the Agent SDK with a person before it gets no question at the start either.
+- A commit made on the default branch goes out unasked with a branch that was cut from it and merged after its question.
+- `gh api`, `git fetch . branch:main` and `git update-ref` are not read as merges.
+- `git push origin "$BRANCH"` is taken for the current branch, also when the variable names the default one.
+- A merge inside `bash -c`, or with git called by its full path, is asked about once more at the push.
+- A stage begun on a branch that is renamed later is forgotten.
 
 ## Where it keeps things
 

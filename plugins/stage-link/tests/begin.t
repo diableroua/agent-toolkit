@@ -31,7 +31,7 @@ subtest 'silent' => sub {
 	is(told(repo(superpowers => undef), 'change-review:review'), '', 'in a project that has not decided');
 	{ local $ENV{STAGE_LINK} = 'off'; is(told($dir, 'superpowers:brainstorming'), '', 'switched off') }
 	ok(!-e "$dir/.git/stage-link", 'and nothing is noted');
-	is_deeply([(hook('begin', $dir, hook_event_name => 'PostToolUse', tool_input => 'strange'))], [{}], 'a strange call stops nothing');
+	is_deeply([(hook('begin', $dir, hook_event_name => 'PostToolUse', tool_name => 'Skill', tool_input => 'strange'))], [{}], 'a strange call stops nothing');
 	(my $plain = $dir) =~ s/[^\/]+\z/no repository/;
 	mkdir $plain;
 	is(told($plain, 'superpowers:brainstorming'), '', 'outside git');
@@ -67,7 +67,13 @@ subtest 'before the menu' => sub {
 };
 
 subtest 'plugins: one question' => sub {
-	write_file("$ENV{CLAUDE_CONFIG_DIR}/plugins/installed_plugins.json", '{"plugins": {"evidence-tests@market": [{"scope": "user", "version": "0.1.0"}]}}');
+	my $other = repo('evidence-tests' => 1, 'spec-sync' => undef);
+	write_file("$ENV{CLAUDE_CONFIG_DIR}/plugins/installed_plugins.json", JSON::PP->new->encode({ plugins => {
+		(map { ("$_\@market" => [{ scope => 'user' }]) } 'superpowers', 'change-review', 'agent-retro'),
+		'evidence-tests@market' => [{ scope => 'project', projectPath => "$HOME/elsewhere" }], 'spec-sync@market' => [{ scope => 'local', projectPath => $other }],
+	} }));
+	like(told($other, 'superpowers:brainstorming'), qr/missing here: evidence-tests \(stage proof; not installed: `claude plugin install evidence-tests\@market --scope local`\), spec-sync \(stage settle; installed, but off/, 'an install of another project does not count, one of this project does');
+	write_file("$ENV{CLAUDE_CONFIG_DIR}/plugins/installed_plugins.json", JSON::PP->new->encode({ plugins => { map { ("$_\@market" => [{ scope => 'user' }]) } qw(superpowers evidence-tests change-review agent-retro) } }));
 	my $dir = repo('evidence-tests' => 0, 'spec-sync' => undef, sdd => 1, tdd => 1);
 	my $text = told($dir, 'superpowers:brainstorming');
 	like($text, qr/evidence-tests \(stage proof; installed, but off: `claude plugin enable evidence-tests\@market --scope local`\)/, 'one that is off');

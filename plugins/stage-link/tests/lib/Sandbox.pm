@@ -90,9 +90,24 @@ sub repo {
 	return $dir;
 }
 
+# Whether hooks.json runs this script for such a call.
+my $hooks;
+sub registered {
+	my ($script, $call) = @_;
+	$hooks ||= JSON::PP->new->utf8->decode(read_file("$PLUGIN/hooks/hooks.json"))->{hooks};
+	my $on = $call->{tool_name} // $call->{command_name} // '';
+	my $command = ref $call->{tool_input} eq 'HASH' ? $call->{tool_input}{command} // '' : '';
+	for my $entry (@{ $hooks->{ $call->{hook_event_name} } || [] }) {
+		next if defined $entry->{matcher} && $on !~ /\A(?:$entry->{matcher})\z/;
+		return 1 if grep { $_->{command} =~ m{/scripts/\Q$script\E\.pl"} && (!$_->{if} || $_->{if} eq "$on(git *)" && $command =~ /\bgit\b/) } @{ $entry->{hooks} };
+	}
+	return 0;
+}
+
 # Runs a hook as Claude Code does and returns its answer: {} when it is silent.
 sub hook {
 	my ($script, $dir, %call) = @_;
+	return { broken => "hooks.json runs no $script.pl for $call{hook_event_name}" } if $call{hook_event_name} && !registered($script, \%call);
 	my $input = write_file("$HOME/stdin", JSON::PP->new->utf8->encode({ session_id => 's1', cwd => $dir, %call }));
 	local $ENV{CLAUDE_PROJECT_DIR} = $ENV{CLAUDE_PROJECT_DIR} // $dir;
 	my ($out, $code) = run($dir, "$PLUGIN/scripts/$script.pl", $input, ($call{tool_name} // '') eq 'Agent' ? 'agent' : ());
@@ -124,7 +139,8 @@ sub claude_runs {
 	my %call = (tool_use_id => 'run' . ++$count);
 	my $question = asked($dir, "git @args", %call);
 	git($dir, @args);
-	guard($dir, "git @args", %call, hook_event_name => 'PostToolUse');
+	my $after = guard($dir, "git @args", %call, hook_event_name => 'PostToolUse');
+	die "$after->{broken}\n" if $after->{broken};
 	return $question;
 }
 

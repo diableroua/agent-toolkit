@@ -35,7 +35,7 @@ subtest 'on main' => sub {
 		'git pull . cart', 'git pull origin cart', 'git merge origin/cart', 'if true; then git merge cart; fi', 'git checkout cart && git checkout - && git merge cart',
 	);
 	like(asked($dir, '& "C:\Program Files\Git\cmd\git.exe" merge cart', tool_name => 'PowerShell'), $stages, 'PowerShell');
-	like(asked($dir, $_), $unread, $_) for 'git merge "$(git rev-parse cart)"', 'git merge $BRANCH', 'git merge nowhere', 'git pull origin "$B"', 'git push origin "$B"', 'cd /nowhere; git merge nowhere', 'git push origin "$(git rev-parse cart):main"';
+	like(asked($dir, $_), $unread, $_) for 'git merge "$(git rev-parse cart)"', 'git merge $BRANCH', 'git merge nowhere', 'git pull origin "$B"', 'cd /nowhere; git merge nowhere', 'git push origin "$(git rev-parse cart):main"';
 	like(asked($dir, 'git commit -m x && git push'), qr/commits made on main are pushed.* This command makes one more commit first, which nothing could check/, 'a commit and its push in one command');
 	is(asked($dir, $_), '', "silent: $_") for (
 		'git status', 'git merge --abort', 'git merge-base main cart', 'echo "git merge cart"', '# git merge cart', "git commit -m 'then git merge cart'",
@@ -53,7 +53,9 @@ subtest 'on the branch' => sub {
 	script($dir, 'leave-out', $_, 100, 'why') for qw(design plan);
 	like(asked($dir, 'git commit -am x && git checkout main && git merge cart'), qr/cart goes into main\. This command makes one more commit first/, 'also when the branch has all it needs');
 	unlink "$dir/.git/stage-link/stages.tsv", "$dir/.git/change-review/reviews.tsv";
-	is(asked($dir, $_), '', "silent: $_") for 'git push', 'git push -u origin "$(git branch --show-current)"', 'B=$(git rev-parse --abbrev-ref HEAD) && git push -u origin "$B"', 'git merge main', 'git commit -am x && git push';
+	is(asked($dir, $_), '', "silent: $_") for 'git push', 'git push -u origin "$(git branch --show-current)"', 'B=$(git rev-parse --abbrev-ref HEAD) && git push -u origin "$B"', 'git merge main', 'git commit -am x && git push',
+		'git push -u origin "$BRANCH"', 'git push origin "feature/$X"', 'git push origin "HEAD:refs/heads/feature/$X"';
+	like(asked($dir, 'git push origin "HEAD:ma$X"'), $stages, 'a target that could be main');
 	git($dir, 'config', 'push.default', 'upstream');
 	git($dir, 'branch', '-q', '--set-upstream-to=origin/main');
 	like(asked($dir, 'git push'), $stages, 'a plain push of a branch that goes to main');

@@ -53,7 +53,7 @@ sub open_repo {
 		($default) = ((grep { $_ eq $wanted } @names), grep { first_entry({ common => $common }, $_) =~ $FIRST } @names);
 	}
 	return { dir => $dir, top => $top, common => $common, branch => $branch, default => $default // $branch,
-		worktree => ($common ne "$top/.git" ? 1 : 0) };
+		main => $common =~ m{(.+)/\.git\z} ? $1 : undef, worktree => ($common ne "$top/.git" ? 1 : 0) };
 }
 
 sub record_file { return "$_[0]{common}/stage-link/stages.tsv" }
@@ -118,6 +118,18 @@ sub heir {
 	return @after == 1 || @after && $born{ $after[0] } < $born{ $after[1] } ? $after[0] : '';
 }
 
+sub in_default { my ($repo, $commit) = @_; return git($repo->{dir}, 'for-each-ref', "--contains=$commit", "refs/heads/$repo->{default}") }
+
+# The commits that came into the default branch by a merge after its question,
+# the latest first. One that stopped at a conflict counts once it is there.
+sub settled {
+	my ($repo) = @_;
+	my %seen;
+	my @notes = grep { $_->{what} =~ /^(?:merge|conflict)\z/ && !$seen{"$_->{what} $_->{commit}"}++ } reverse notes($repo);
+	splice @notes, 100 if @notes > 100;
+	return map { $_->{commit} } grep { $_->{what} eq 'merge' || in_default($repo, $_->{commit}) } @notes;
+}
+
 # The working trees of the repository: { path, branch }.
 sub trees {
 	my ($repo) = @_;
@@ -145,13 +157,16 @@ sub look {
 		push @order, $commit;
 		($tree{$commit}, $parents{$commit}) = ($tree, \@from);
 	}
-	my ($lines, $counted, @files, %new) = (0, 0);
-	for (git($dir, 'diff', '--raw', '--numstat', '--no-renames', $fork, $tip)) {
-		if (/^:.* ([A-Z])\d*\t(.+)/) { $new{$2} = $1 eq 'A'; next }
-		my ($added, $removed, $file) = split /\t/;
-		push @files, $file;
+	my ($lines, $counted, @files, %new, %seen) = (0, 0);
+	# Of the default branch only what is still open counts, not the merges settled before.
+	my @size = $branch eq $repo->{default} ? ('log', '--format=', '--no-merges', '--ignore-missing') : ('diff');
+	for (git($dir, @size, '--raw', '--numstat', '--no-renames', "$fork..$tip", @size > 1 && @settled ? ('--not', @settled) : ())) {
+		if (/^:.* ([A-Z])\d*\t(.+)/) { $new{$2} ||= $1 eq 'A'; next }
+		my ($added, $removed, $file) = split /\t/ or next;
+		my $again = $seen{$file}++;
+		push @files, $file if !$again;
 		next if $file =~ $StageLink::Stages::ASIDE;
-		$counted++;
+		$counted++ if !$again;
 		$lines += $_ eq '-' ? $StageLink::Stages::SMALL{lines} + 1 : $_ for $added, $removed;
 	}
 	my %look = (small => @order && $lines <= $StageLink::Stages::SMALL{lines} && $counted <= $StageLink::Stages::SMALL{files},
@@ -174,7 +189,7 @@ sub look {
 		else { $look{grown}{$stage} = $size }
 	}
 	# Not "is in the default branch": that holds for a new branch too.
-	$done->{merge} = "in $repo->{default}" if !@order && grep { $_->{what} eq 'merge' && $_->{commit} eq $tip } notes($repo);
+	$done->{merge} = "in $repo->{default}" if !@order && grep { $_->{what} =~ /^(?:merge|conflict)\z/ && $_->{commit} eq $tip } notes($repo);
 
 	my (%text, $tasks);
 	my @texts = grep { /\.md\z/i } @files;

@@ -17,6 +17,8 @@ sub read_file {
 
 sub home { return $ENV{CLAUDE_CONFIG_DIR} // (($ENV{HOME} // $ENV{USERPROFILE} // '') . '/.claude') }
 
+sub of_user { return lc "$_[0]/.claude" eq lc(home() =~ s{\\}{/}gr) }
+
 # The plugins that a settings file switches: name => [id, on].
 sub keys_of {
 	my ($path) = @_;
@@ -31,6 +33,8 @@ sub keys_of {
 sub look {
 	my ($dir) = @_;
 	my ($user, $project, $local) = map { keys_of($_) } home() . '/settings.json', "$dir/.claude/settings.json", "$dir/.claude/settings.local.json";
+	# In a repository of the home folder this is the file of the user: no answer.
+	$project = {} if of_user($dir);
 	my %plugin = (%$user, %$project, %$local);
 	my $own = $local->{$StageLink::Stages::BASE} // $project->{$StageLink::Stages::BASE};
 	return {
@@ -60,8 +64,7 @@ sub of {
 	}
 	my ($main) = read_file("$folders[-1]/.git") =~ m{^gitdir:\s*(.+)/\.git/worktrees/};
 	push @folders, $main =~ m{^(?:/|[A-Za-z]:)} ? $main : "$folders[-1]/$main" if defined $main;
-	# The settings of the user are no answer, also when the home folder is a repository.
-	for my $settings (map { look($_) } grep { lc "$_/.claude" ne lc home() } @folders) {
+	for my $settings (map { look($_) } @folders) {
 		next if !defined $settings->{answer};
 		return $settings->{answer} ? $settings : undef;
 	}
@@ -73,12 +76,21 @@ sub of {
 # them give names of their own. A hook gets no better sign than this one.
 sub alone { return ($ENV{CLAUDE_CODE_ENTRYPOINT} // '') =~ /^sdk-|github-action/ || ($ENV{CI} // '') =~ /^(?:true|1)\z/i }
 
-# The id and version of an installed plugin, from a file that Claude Code does
-# not document: when it cannot be read, nothing is known and nothing is said.
+# The id and version of a plugin (a name or an id) that is installed for one of
+# these folders: for the user, or for that project. An install of another
+# project does not load here. From a file that Claude Code does not document:
+# undef when it cannot be read, as nothing is known then.
 sub installed {
-	my ($name) = @_;
-	my $text = read_file(($ENV{CLAUDE_CODE_PLUGIN_CACHE_DIR} // home() . '/plugins') . '/installed_plugins.json');
-	return $text =~ /"(\Q$name\E\@[\w.-]+)"\s*:\s*\[\s*\{[^\[\]]*?"version"\s*:\s*"([^"]*)"/ ? ($1, $2) : ();
+	my ($name, @folders) = @_;
+	require JSON::PP;
+	my $all = eval { JSON::PP->new->utf8->decode(read_file(($ENV{CLAUDE_CODE_PLUGIN_CACHE_DIR} // home() . '/plugins') . '/installed_plugins.json'))->{plugins} } or return undef;
+	my %here = map { lc(s{\\}{/}gr) => 1 } grep { defined } @folders;
+	for my $id (grep { $_ eq $name || /^\Q$name\E\@/ } sort keys %$all) {
+		for my $install (ref $all->{$id} eq 'ARRAY' ? @{ $all->{$id} } : ()) {
+			return { id => $id, version => $install->{version} } if ($install->{scope} // 'user') =~ /^(?:user|managed)\z/ || $here{ lc(($install->{projectPath} // '') =~ s{\\}{/}gr) };
+		}
+	}
+	return {};
 }
 
 1;

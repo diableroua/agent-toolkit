@@ -33,8 +33,7 @@ sub main {
 	my $repo = StageLink::Branch::open_repo($dir) or return;
 
 	# The answer can stand in a folder whose settings do not reach this one.
-	my ($main) = $repo->{common} =~ m{(.+)/\.git\z};
-	for my $folder ($repo->{top}, $main // ()) {
+	for my $folder ($repo->{top}, $repo->{main} // ()) {
 		last if defined $by;
 		next if same($folder, $dir);
 		my $answer = StageLink::Settings::look($folder)->{answer} // next;
@@ -51,7 +50,11 @@ sub main {
 
 	# A resumed session still has the text of its start.
 	my @said = (($call->{source} // '') =~ /^(?:resume|fork)\z/ ? () : rule($repo), standing($repo, $settings, $call));
-	my ($id, $version) = StageLink::Settings::installed($StageLink::Stages::BASE);
+	my $base = $StageLink::Stages::BASE;
+	if (!StageLink::Settings::alone() && StageLink::Text::absent($base, $repo, $settings, $dir)) {
+		unshift @said, "stage-link: this project is developed by the process of Superpowers, but Superpowers is not installed for it on this computer, so its skills are missing. Tell the user now and offer to install it, after a yes: `claude plugin install $settings->{id}{$base} --scope $settings->{scope}`. It is there from the next session on.";
+	}
+	my $version = (StageLink::Settings::installed($settings->{id}{$base}, $dir, @$repo{qw(top main)}) // {})->{version};
 	my $told = "$StageLink::Stages::BASE $version" if defined $version && $version ne $StageLink::Stages::TESTED;
 	my $warning;
 	if ($told && !grep { $_->{what} eq 'told' && $_->{text} eq $told } StageLink::Branch::notes($repo)) {
@@ -69,13 +72,14 @@ sub question {
 	my %authors = map { lc($_) => 1 } StageLink::Branch::git($repo->{dir}, 'log', '-n', 300, '--format=%ae');
 	delete $authors{ lc(StageLink::Branch::git($repo->{dir}, 'config', 'user.email') // '') };
 	my $shared = %authors ? 1 : 0;
-	my ($id) = StageLink::Settings::installed($StageLink::Stages::BASE);
+	my $id = (StageLink::Settings::installed($StageLink::Stages::BASE, StageLink::Settings::dir(), @$repo{qw(top main)}) // {})->{id};
 	$settings->{id}{$StageLink::Stages::BASE} = $id if $id;
-	my $scope = $shared ? 'local' : 'project';
+	# In the home folder the file of the project would be that of the user.
+	my $scope = $shared || StageLink::Settings::of_user(StageLink::Settings::dir()) ? 'local' : 'project';
 	return 'stage-link: nobody has decided yet whether this project is developed by the process of Superpowers (design, plan, build with tests first, independent review, merge) or without it. '
 		. 'Only the user decides this, once. When a request adds or changes behaviour, a small addition too, the first step is this one question, before files are changed, and the work begins after the answer. '
 		. 'Without the question, and without a word about it, go only: an answer about the code, a look around, a fix of a line or two such as a typo. '
-		. ($id ? '' : 'Superpowers is not installed yet; "by the process" installs it for this project only, and the user is told so in the question. ')
+		. ($id ? '' : 'Superpowers is not installed for this project yet; "by the process" installs it for this project only, and the user is told so in the question. ')
 		. 'By the process: ' . StageLink::Text::command('by', $settings, $scope, !$id) . ', then the user starts a new session. '
 		. 'Without: ' . StageLink::Text::command('without', $settings, $scope) . '; then the work goes on as usual. '
 		. ($shared ? 'Others have worked on this repository too, so the answer is kept for this user alone (local). With --scope project it would hold for everybody: only if the user says so.'

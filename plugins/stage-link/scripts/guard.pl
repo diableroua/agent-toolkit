@@ -8,7 +8,8 @@
 #   without a yes;
 # - the final reviewer of Superpowers is refused where change-review does it;
 # - the ledgers of Superpowers are copied before a command that may delete them.
-# After a merge (PostToolUse) it notes that the merge really happened.
+# After a merge (PostToolUse, or PostToolUseFailure when something else in the
+# command failed) it notes that the merge really happened.
 # When a command brings something into the default branch and what it is cannot
 # be read, it asks. Silent in every other case. Its own errors stop nothing.
 
@@ -37,7 +38,10 @@ sub main {
 	return reviewer($cwd) if defined $call->{tool_input}{prompt};
 	my $text = $call->{tool_input}{command} // return;
 	utf8::encode($text);
-	$after = $call->{hook_event_name} eq 'PostToolUse';
+	$after = $call->{hook_event_name} =~ /^PostToolUse/;
+	# The folder is the one after the command here. All worktrees share one record,
+	# so it is enough to look there, and in other repositories that are named.
+	settle(repo_of($cwd)) if $after;
 	require StageLink::Shell;
 	StageLink::Shell::run_through($text, ($call->{tool_name} // '') eq 'PowerShell', { dir => $cwd }, \&command);
 	return if $after;
@@ -96,7 +100,7 @@ sub folder {
 	my ($from, $to) = @_;
 	if (index($to, "\0") >= 0) {
 		my $repo = repo_of($from) or return ($from, 1);
-		return ($repo->{common} =~ m{(.+)/\.git\z} ? $1 : $from, 1);
+		return ($repo->{main} // $from, 1);
 	}
 	$to = StageLink::Branch::slashes($to) if $to =~ /^[A-Za-z]:\\/ || $^O =~ /cygwin|msys|MSWin/;
 	$to =~ s{^~(?=/|\z)}{$ENV{HOME} // '~'}e;
@@ -191,6 +195,13 @@ sub push_to {
 	for my $spec (@names) {
 		$spec =~ s/^\+//;
 		my ($from, $to) = split /:/, $spec, 2;
+		# A name in a variable: none that cannot be the default branch by its known
+		# part, and alone it is taken for the current branch.
+		if (index($to // $from, "\0") >= 0) {
+			my $like = join '.*', map { quotemeta } split /\0/, ($to // $from) =~ s{^refs/heads/}{}r, -1;
+			next if $default !~ /\A$like\z/;
+			$from = $current if !defined $to;
+		}
 		next if $from eq '';
 		$_ = $current for grep { defined && ($_ eq 'HEAD' || $_ eq '@' || $names_branch && $_ eq "\0") } $from, $to;
 		$to = $from if !defined $to || $to eq '';
@@ -262,9 +273,7 @@ sub judge {
 	my ($base, @settled) = ref_of($repo, "refs/heads/$default") // $remote // return;
 	if ($way eq 'push' && defined $remote) {
 		$base = $remote;
-		my %seen;
-		@settled = grep { !$seen{$_}++ } map { $_->{commit} } grep { $_->{what} eq 'merge' } reverse StageLink::Branch::notes($repo);
-		splice @settled, 100 if @settled > 100;
+		@settled = StageLink::Branch::settled($repo);
 	}
 	push @settled, $remote if defined $remote;
 	my $made = $scope->{"commit $branch"};
@@ -289,15 +298,18 @@ sub judge {
 }
 
 # After a merge: what this call was about to bring in counts as merged only if
-# the default branch has it now. A refused call never comes here.
+# the default branch has it now, or if it stopped at a conflict, once a later
+# commit has brought it there. A refused call never comes here.
 sub settle {
-	my ($repo) = @_;
+	my $repo = shift // return;
 	my $id = $call->{tool_use_id} // return;
 	my @notes = StageLink::Branch::notes($repo);
-	my %merged = map { $_->{commit} => 1 } grep { $_->{what} eq 'merge' } @notes;
+	my %merged = map { $_->{commit} => 1 } grep { $_->{what} =~ /^(?:merge|conflict)\z/ } @notes;
 	for my $note (grep { $_->{what} eq 'merging' && $_->{text} =~ /^\Q$id\E(?: |\z)/ } @notes) {
-		next if $merged{ $note->{commit} }++ || !StageLink::Branch::git($repo->{dir}, 'for-each-ref', "--contains=$note->{commit}", "refs/heads/$repo->{default}");
-		StageLink::Branch::note($repo, $call->{session_id}, $note->{commit}, '-', 'merge', $note->{text} =~ / (.*)/ ? $1 : '');
+		next if $merged{ $note->{commit} }++;
+		my $what = StageLink::Branch::in_default($repo, $note->{commit}) ? 'merge'
+			: (grep { StageLink::Settings::read_file($_) =~ /^$note->{commit}/m } map { "$_/MERGE_HEAD" } $repo->{common}, glob "\Q$repo->{common}\E/worktrees/*") ? 'conflict' : next;
+		StageLink::Branch::note($repo, $call->{session_id}, $note->{commit}, '-', $what, $note->{text} =~ / (.*)/ ? $1 : '');
 	}
 }
 

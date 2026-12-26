@@ -39,6 +39,16 @@ sub command {
 	return '`' . join(' && ', $settings->{on}{$StageLink::Stages::BASE} ? $disable : ($enable, $disable)) . '`';
 }
 
+# Whether a plugin that the settings switch on is not installed for this project,
+# as in the clone of a colleague. One from --plugin-dir is never installed.
+sub absent {
+	my ($name, $repo, $settings, @more) = @_;
+	my $id = $settings->{id}{$name} // return;
+	return if $id =~ /\@inline\z/;
+	my $found = StageLink::Settings::installed($id, @$repo{qw(top main)}, @more) // return;
+	return !$found->{id};
+}
+
 # Plugins that the process misses here, and plugins that do the same work
 # twice: one question for all of them. Each is asked about once, whatever the
 # user says: no answer is noted as no answer.
@@ -46,9 +56,10 @@ sub plugins {
 	my ($repo, $settings, $session) = @_;
 	my %no = map { $_->{text} => 1 } grep { $_->{what} =~ /^(?:declined|offered)\z/ } StageLink::Branch::notes($repo);
 	my (@missing, @lines, @names);
-	for my $name (grep { !$settings->{on}{$_} && !$no{$_} } StageLink::Stages::plugins()) {
-		my ($id) = StageLink::Settings::installed($name);
-		my $do = $id ? "claude plugin enable $id --scope $settings->{scope}" : "claude plugin install $name\@$StageLink::Stages::MARKET --scope $settings->{scope}";
+	for my $name (grep { !$no{$_} } StageLink::Stages::plugins()) {
+		my $id = (StageLink::Settings::installed($name, @$repo{qw(top main)}) // {})->{id};
+		next if $settings->{on}{$name} && ($id || !absent($name, $repo, $settings));
+		my $do = $id ? "claude plugin enable $id --scope $settings->{scope}" : "claude plugin install " . ($settings->{id}{$name} // "$name\@$StageLink::Stages::MARKET") . " --scope $settings->{scope}";
 		push @names, $name;
 		push @missing, "$name (stage " . join(' and ', StageLink::Stages::of_plugin($name)) . '; ' . ($id ? 'installed, but off' : 'not installed') . ": `$do`)";
 	}

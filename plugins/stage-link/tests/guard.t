@@ -149,7 +149,7 @@ subtest 'a merge counts when it has happened' => sub {
 	like(asked($dir, 'git merge --no-ff --no-edit cart'), qr/cart goes into main/, 'a merge');
 	like(asked($dir, 'git push origin cart:main'), qr/cart goes into main/, 'after a no to it, the push asks');
 	unlike(note($dir), qr/\tmerge\t/, 'and no merge is noted');
-	guard($dir, 'git merge cart', hook_event_name => 'PostToolUse');
+	is_deeply(guard($dir, 'git merge cart', hook_event_name => $_), {}, "after it: $_") for 'PostToolUse', 'PostToolUseFailure';
 	unlike(note($dir), qr/\tmerge\t/, 'nor one that ended without a commit in main');
 	git($dir, 'reset', '-q', '--hard', 'cart');
 	like(asked($dir, 'git push'), qr/commits made on main are pushed without these stages: design, plan, review/, 'a branch brought in by reset is asked about at the push');
@@ -171,6 +171,49 @@ subtest 'a merge counts when it has happened' => sub {
 	git($dir, 'checkout', '-q', '-b', 'cart');
 	git($dir, 'commit', '-q', '--allow-empty', '-m', 'x');
 	is(asked($dir, 'git checkout main && git merge origin/main'), '', 'what the remote default branch has is not brought in by a merge');
+};
+
+subtest 'a merge that was confirmed is not asked about at the push' => sub {
+	my $fresh = sub {
+		my $dir = repo();
+		git($dir, 'init', '-q', '--bare', "$dir remote.git");
+		git($dir, 'remote', 'add', 'origin', "$dir remote.git");
+		git($dir, 'push', '-q', '-u', 'origin', 'main');
+		git($dir, 'worktree', 'add', '-q', "$dir/.superpowers/tree", '-b', 'cart');
+		commit_file("$dir/.superpowers/tree", 'price.js', "export const price = 3;\n" . "1\n" x 100);
+		return $dir;
+	};
+	my $dir = $fresh->();
+	my $command = 'git merge cart && npm test';
+	like(asked($dir, $command), qr/cart goes into main/, 'a merge with tests behind it');
+	git($dir, 'merge', '-q', 'cart');
+	is_deeply(guard($dir, $command, hook_event_name => 'PostToolUseFailure'), {}, 'the tests fail');
+	is(asked($dir, 'git push'), '', 'and the merge counts');
+
+	$dir = $fresh->();
+	$command = 'cd ../.. && git merge cart';
+	like(asked("$dir/.superpowers/tree", $command), qr/cart goes into main/, 'from a worktree');
+	git($dir, 'merge', '-q', 'cart');
+	guard($dir, $command, hook_event_name => 'PostToolUse');
+	is(asked($dir, 'git push'), '', 'the hook gets the folder after the command');
+
+	$dir = $fresh->();
+	my $elsewhere = repo(superpowers => 0);
+	$command = "git -C '$dir' merge cart";
+	like(asked($elsewhere, $command), qr/cart goes into main/, 'from another repository');
+	git($dir, 'merge', '-q', 'cart');
+	guard($elsewhere, $command, hook_event_name => 'PostToolUse');
+	is(asked($dir, 'git push'), '', 'the one that is named counts');
+
+	$dir = $fresh->();
+	commit_file($dir, 'price.js', "export const price = 4;\n");
+	git($dir, 'push', '-q');
+	like(asked($dir, 'git merge cart'), qr/cart goes into main/, 'a merge with a conflict');
+	eval { git($dir, 'merge', 'cart') };
+	guard($dir, 'git merge cart', hook_event_name => 'PostToolUseFailure');
+	like(asked($dir, 'git push origin cart:main'), qr/cart goes into main/, 'does not count before it is resolved');
+	commit_file($dir, 'price.js', "export const price = 5;\n");
+	is(asked($dir, 'git push'), '', 'and counts with the commit that resolves it');
 };
 
 subtest 'a build that is not finished' => sub {
