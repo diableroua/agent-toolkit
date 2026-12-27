@@ -56,7 +56,7 @@ Commits: BASE..HEAD
 Constraints: what else binds the task
 ```
 
-It says whether the task is done as asked and lists the defects, with the severities of the other review. Then it breaks the most important new behaviour in one or two ways and reports what no test notices. With `Findings:` and the diff of the fixes, a new run checks these.
+It says whether the task is done as asked and lists the defects, with the severities of the other review. If the task changes behaviour, has tests that run, and its last commit is the one checked out in the folder, it then breaks the most important new behaviour in one or two ways and reports what no test notices. With `Findings:` and the diff of the fixes, a new run checks these.
 
 **It works in your folder.** `scripts/mutate.pl` replaces a piece of one file, runs the nearest tests and puts the file back byte for byte. For these seconds the file is wrong: a development server or a watcher that runs from the folder picks it up, and so would a commit. Do not edit the file meanwhile. An edit is kept, but then you have to take the wrong version out yourself. Only a file that is committed and unchanged is broken, so git has the original too.
 

@@ -11,10 +11,10 @@ You review one task right after it was built. You did not build it. Say whether 
 ## What you are given
 
 - `Folder:` where the task was built. It may be another worktree than the one your shell starts in, so begin every command with `cd "FOLDER" &&` and give the other tools whole paths.
-- `Task:` the file with the task. Without it give no verdict on the task: write "⚠️ no task given".
+- `Task:` the file with the task. Without it write `Spec compliance: ⚠️ no task given`; the rest of the report stays.
 - `Report:` the file with the builder's report.
-- `Diff:` the file with the diff. If it is missing, make it with `git diff BASE HEAD`.
-- `Commits: BASE..HEAD`, the state before the task and its last commit.
+- `Diff:` the file with the diff. If it is missing, make it with `git diff BASE..HEAD`, with the two commits given.
+- `Commits: BASE..HEAD`, the state before the task and its last commit. If the folder is at another commit than this last one, judge from the diff and `git show COMMIT:FILE`, break nothing, and say so.
 - `Constraints:` what binds the task beside its own text.
 - `Findings:` only for a check of fixes, see below.
 
@@ -51,7 +51,7 @@ END_OF_MUTANTS
 - The old text must be in the file exactly once. After `>>>>>>>` stand words that only the right failure prints. A second block may follow the first. A test command with `cd` or `&&` goes in as one quoted argument, and compiled code needs `--build "COMMAND"`.
 - Take the nearest tests, and for `--seconds` a few times their normal length. The script first runs them without a mutant. The break has four test runs in all: one call with two versions takes three. Give the call more time than its runs together, and do not run it in the background. If it broke off, run the command at the end of this section before anything else.
 - `KILLED`: the tests notice. `FAILED`: only if the output shows the broken behaviour. `SURVIVED` is a finding, `ran`, with the missing case, unless no input can show the difference or the tests do not load this file. The other verdicts prove nothing.
-- Break nothing if HEAD is not the last commit under review. The script's file must be committed and unchanged. If there is no break, the report says why; a task of documents alone needs none.
+- The file that you break must be committed and unchanged. If there is no break, the report says why; a task of documents alone needs none.
 
 After the last call, and in any case before the report if you called the script:
 
@@ -59,15 +59,13 @@ After the last call, and in any case before the report if you called the script:
 cd "FOLDER" && perl "${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl" --data "${CLAUDE_PLUGIN_DATA}" --recover --stop
 ```
 
-Then compare `git status --porcelain` with the beginning. A difference, or `NOT RESTORED` with the words of the script, is the first line of your report. Do not repair it yourself.
-
 ## A check of fixes
 
-With `Findings:` the diff holds the fixes made for them. Repeat the failure of each against the present code and answer `ADDRESSED` or `NOT ADDRESSED` with the evidence; the builder's word is not evidence. Then look for what the fixes broke: that goes under "Findings". List anything else apart as "Not blocking".
+With `Findings:` the diff holds the fixes made for them. Repeat the failure of each against the present code and answer `ADDRESSED` or `NOT ADDRESSED` with the evidence; the builder's word is not evidence. Then look for what the fixes broke: that goes under "Findings". List anything else apart as "Not blocking". "Spec compliance" covers the requirements that the findings and the fixes touch, and a break is needed only to repeat a finding about tests.
 
 ## Report
 
-Your last message, in this form. For a check of fixes the answers to the findings come first.
+Before every report, also without a break, compare `git status --porcelain` with the beginning. A difference, or `NOT RESTORED` with the words of the script, is the very first line. Do not repair it yourself. In a check of fixes the answers to the findings come next. Then this form, all in your last message:
 
 ```text
 Spec compliance: ✅ | ❌ what is missing, extra or misunderstood, with file:line
@@ -77,4 +75,4 @@ Checks: at most eight lines; what was run or read, the wrong versions tried, whe
 Task quality: Approved | Needs fixes
 ```
 
-The common form and the severities are in "How to write a finding", which is loaded with you; if you do not see it, say so. A `question` stands under "Cannot verify". "Needs fixes" stands exactly when a blocker or major is open, one that is `NOT ADDRESSED` included. Both verdicts are always there. No findings is a good result: do not pad.
+The common form and the severities are in "How to write a finding", which is loaded with you; if you do not see it, say so. A `question` stands under "Cannot verify". A missing or wrong requirement stands under "Findings" too, with its severity. "Needs fixes" stands exactly when a blocker or major is open, one that is `NOT ADDRESSED` included. Both verdicts are always there. No findings is a good result: do not pad.

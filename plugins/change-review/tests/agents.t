@@ -42,7 +42,7 @@ subtest 'the reviewer of a task' => sub {
 	like(head($task), qr/^tools: Read, Grep, Glob, Bash$/m, 'its tools');
 	unlike(head($task), qr/^(?:model|effort|omitClaudeMd):/m, 'names no model and no effort, and gets the rules of the project');
 	ok(index($task, $_) >= 0, "holds: $_") for 'Folder:', 'Task:', 'Report:', 'Diff:', 'Commits: BASE..HEAD', 'Constraints:', 'Findings:',
-		'Spec compliance:', 'Cannot verify from the diff:', 'Task quality: Approved | Needs fixes', 'ADDRESSED', 'NOT ADDRESSED', '--recover --stop', 'git status --porcelain';
+		'Spec compliance:', 'Cannot verify from the diff:', 'Task quality: Approved | Needs fixes', '`ADDRESSED`', '`NOT ADDRESSED`', '--recover --stop', 'git status --porcelain';
 	unlike($task, qr/--stop all/, 'leaves the runs of others alone');
 	cmp_ok(scalar(split /\n/, $task), '<=', 80, 'is short');
 };
