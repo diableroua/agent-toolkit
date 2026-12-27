@@ -593,7 +593,7 @@ sub recover_all {
 	return 0 if !@said;
 	require JSON::PP;
 	# Paths are bytes here, and in JSON they are letters.
-	my $text = 'evidence-tests: ' . join "\n", map { utf8::decode($_); $_ } @said;
+	my $text = 'Mutation run: ' . join "\n", map { utf8::decode($_); $_ } @said;
 	print JSON::PP->new->utf8->canonical->encode({
 		systemMessage => $text,
 		# After the end of an agent such words would set it to work again.

@@ -69,6 +69,7 @@ There is no configuration file. The agent looks in CLAUDE.md, AGENTS.md, guides,
 
 What it does not protect from:
 
+- change-review has a copy of the script with a data folder of its own. The two do not see each other's runs, so do not start a proof and a task review in one folder at the same time.
 - While a mutant is being tested, the file in your folder is wrong for some seconds. A development server or watcher picks it up, and so would a commit made in that moment. Do not edit the file meanwhile. An edit is kept, but you have to take the mutant out yourself. It is lost only if it is saved in the instant between the last look at the file and the write: usually under a tenth of a millisecond, on a busy computer up to some milliseconds.
 - A computer that stops in the middle of a write can leave a mix of both versions. That is told and not repaired.
 - If Claude Code is killed outright on Windows, a run can go on until it has tried its mutants. It puts the file back after each one. The start of the next session in this project tells you if it is still at work.

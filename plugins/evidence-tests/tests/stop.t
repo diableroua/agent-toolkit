@@ -74,6 +74,8 @@ subtest 'killed at once' => sub {
 	require JSON::PP;
 	my $said = JSON::PP->new->utf8->decode($out);
 	like($said->{systemMessage}, qr/Restored .*my shop \x{436}\x{e9} .*limit\.pl, which an interrupted/, 'the hook tells the user');
+	like($said->{systemMessage}, qr/^Mutation run: /, 'as the script, which more than one plugin has');
+	unlike($said->{systemMessage}, qr/evidence-tests:/, 'not as one plugin');
 	is($said->{hookSpecificOutput}{additionalContext}, $said->{systemMessage}, 'and Claude');
 	is(read_file("$dir/limit.pl"), $LIMIT, 'the file is as it was');
 	is((run($top, '', '--recover', '--hook', 'SessionStart'))[0], '', 'then the hook is silent');
