@@ -48,7 +48,7 @@ if count >= limit:
 END_OF_MUTANTS
 ```
 
-- The old text must be in the file exactly once. After `>>>>>>>` stand words that only the right failure prints. A second block may follow the first. A test command with `cd` or `&&` goes in as one quoted argument, and compiled code needs `--build "COMMAND"`.
+- The old text must be in the file exactly once. After `>>>>>>>` stand words that only the right failure prints; words that the green run prints too, such as the bare name of a test, are refused. Begin with the mark that the test tool gives a failure, such as `✖` or `FAIL:`, or, if you do not know it, leave the words out and read the output. A second block may follow the first. A test command with `cd` or `&&` goes in as one quoted argument, and compiled code needs `--build "COMMAND"`.
 - Take the nearest tests, and for `--seconds` a few times their normal length. The script first runs them without a mutant. The break has four test runs in all: one call with two versions takes three. Give the call more time than its runs together, and do not run it in the background. If it broke off, run the command at the end of this section before anything else.
 - `KILLED`: the tests notice. `FAILED`: only if the output shows the broken behaviour. `SURVIVED` is a finding, `ran`, with the missing case, unless no input can show the difference or the tests do not load this file. The other verdicts prove nothing.
 - The file that you break must be committed and unchanged. If there is no break, the report says why; a task of documents alone needs none.

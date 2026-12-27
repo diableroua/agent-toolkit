@@ -43,6 +43,8 @@ subtest 'the reviewer of a task' => sub {
 	unlike(head($task), qr/^(?:model|effort|omitClaudeMd):/m, 'names no model and no effort, and gets the rules of the project');
 	ok(index($task, $_) >= 0, "holds: $_") for 'Folder:', 'Task:', 'Report:', 'Diff:', 'Commits: BASE..HEAD', 'Constraints:', 'Findings:',
 		'Spec compliance:', 'Cannot verify from the diff:', 'Task quality: Approved | Needs fixes', '`ADDRESSED`', '`NOT ADDRESSED`', '--recover --stop', 'git status --porcelain';
+	# In the first real runs the bare name of a test cost a call: mutate.pl refuses it.
+	like($task, qr/the green run prints too, such as the bare name of a test, are refused/, 'says that the name of a test alone is no proof');
 	unlike($task, qr/--stop all/, 'leaves the runs of others alone');
 	cmp_ok(scalar(split /\n/, $task), '<=', 80, 'is short');
 };
