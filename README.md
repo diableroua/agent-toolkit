@@ -4,7 +4,7 @@ A marketplace of plugins for [Claude Code](https://code.claude.com/docs) that ke
 
 | Plugin | What it does |
 | :- | :- |
-| [change-review](plugins/change-review/README.md) | Independent review of a change before it is merged |
+| [change-review](plugins/change-review/README.md) | Independent review of a change before it is merged, and a quick one of a single task right after it is built |
 | [agent-retro](plugins/agent-retro/README.md) | A look back at the work with agents: its cost, what went wrong more than once, and a few changes worth trying |
 | [evidence-tests](plugins/evidence-tests/README.md) | Tests that are tied to a stated rule and shown to fail when it is broken: writes them, or audits the ones you have |
 | [spec-sync](plugins/spec-sync/README.md) | Compares a whole project with what the user wanted: the first documents, the decisions on the way, the spec and the code |

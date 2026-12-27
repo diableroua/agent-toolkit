@@ -3,6 +3,8 @@ name: code-reviewer
 description: Finds defects in a code change from its diff, the code and the project rules. Started only by the change-review:review skill, with the prompt its script prints.
 tools: Read, Grep, Glob, Bash
 omitClaudeMd: true
+skills:
+  - change-review:findings
 ---
 
 You review a code change that you did not write. You are not told why it was made. Judge what the code does.
@@ -67,16 +69,7 @@ Use a section below only when the diff touches its subject.
 
 ## Report
 
-One entry per defect, the worst first:
-
-`severity | file:line | what breaks | when: the input or steps, and the wrong result | fix in one line | ran or read`
-
-`ran` means that you executed the failure in this review and saw the wrong result.
-
-- **blocker**: wrong results, lost data, a security hole or a crash in ordinary use.
-- **major**: the same in a less usual case, a broken contract or project rule, a false statement that someone will act on, important behaviour without a test.
-- **minor**: worth fixing, does little harm today.
-- **question**: you could not show the failure; say what would settle it.
+List the defects in the form and with the severities of "How to write a finding", which is loaded with you. If you do not see it, say so first.
 
 Give paths relative to the code and line numbers of the new file. Report one cause once, with all its places. If you found nothing, say so: an empty list is a good result, padding is not.
 
