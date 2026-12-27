@@ -61,7 +61,7 @@ The code reviewer and the verifier have a shell, because time, order and limits 
 
 Each agent starts with about ten thousand tokens and reads what it needs. The verifier starts only for serious findings that no reviewer has seen fail. With Opus, one code reviewer cost $0.15 to $0.53 and took one to two minutes on invented changes of 230 to 660 lines in small projects; a large change needs two. A big codebase costs more. For a small change (up to 60 changed lines in up to 3 files, lock files not counted) the request check stays with the diff and uses a smaller model.
 
-On Windows, copying a workspace with 30,000 dependency files (600 MB) took about a minute, and the comparison at the end ten seconds. Changes of documents alone skip this.
+On Windows, copying a workspace with 30,000 dependency files (600 MB) took about a minute, and the comparison at the end ten seconds. Changes of documents alone skip the copying, not the comparison.
 
 ## What it reads and writes
 

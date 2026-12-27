@@ -327,8 +327,9 @@ sub give_dependencies {
 	$change->{installed} = [];
 	# Remembered in any case, as the check at the end looks at all of them, but documents need no copy.
 	return if $only_words || !@folders || $change->{root} eq $repo;
-	# A review of documents only made a copy without any.
-	if ($same && !%{ $same->{dependencies} } && !grep { !-d "$earlier/$_" } @folders) {
+	# What this copy has a place for. A review of documents only made a copy without any.
+	my @needed = grep { (my $parent = "$change->{root}/$_") =~ s{/[^/]+\z}{}; -d $parent } @folders;
+	if ($same && !%{ $same->{dependencies} } && !grep { !-d "$earlier/$_" } @needed) {
 		ChangeReview::Copy::borrow_dependencies($earlier, $change->{root}, @folders);
 	}
 	elsif (my $why = ChangeReview::Copy::copy_dependencies($repo, $change->{root}, \@folders, $walk)) {

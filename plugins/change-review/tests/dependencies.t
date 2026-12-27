@@ -176,6 +176,7 @@ subtest 'the check of the fixes' => sub {
 	my $fixes = collect($repo, '--fixes', $got->{material});
 	is_deeply([leading_out($fixes->{first}, $got->{first}, $fixes->{first})], [], 'borrows from the copy of the review');
 	is(read_file("$fixes->{first}/node_modules/left/index.js"), "1\n", 'the same packages');
+	ok(-l "$fixes->{first}/node_modules/left", 'by a link, not by copying again');
 	write_file("$repo/node_modules/left/index.js", "newer\n");
 	$fixes = collect($repo, '--fixes', $got->{material});
 	is(read_file("$fixes->{first}/node_modules/left/index.js"), "newer\n", 'or copies again what was installed since');
@@ -183,6 +184,23 @@ subtest 'the check of the fixes' => sub {
 	git($repo, 'checkout', '-q', 'price.js');
 	write_file("$repo/notes.md", "words\n");
 	like(collect($repo, 'uncommitted')->{change}, qr/in the copy: none/, 'a change of documents needs none');
+};
+
+# Packages of a folder whose own files are gone are in no copy.
+subtest 'packages left behind by a removed folder' => sub {
+	my $repo = repo();
+	commit_file($repo, '.gitignore', "node_modules/\n");
+	write_file("$repo/node_modules/left/index.js", "1\n");
+	write_file("$repo/packages/old/node_modules/right/index.js", "1\n");
+	write_file("$repo/price.js", "2\n");
+	my $got = collect($repo, 'uncommitted');
+	ok(!-e "$got->{first}/packages/old", 'the copy has none of them');
+	write_file("$repo/price.js", "3\n");
+	my $fixes = collect($repo, '--fixes', $got->{material});
+	ok(-l "$fixes->{first}/node_modules/left", 'the others are still borrowed');
+	write_file("$repo/packages/old/index.js", "back\n");
+	$fixes = collect($repo, '--fixes', $got->{material});
+	is(read_file("$fixes->{first}/packages/old/node_modules/right/index.js"), "1\n", 'and when the folder is back, its packages are there');
 };
 
 # Documents need no dependencies, but the state of the project is still remembered.
