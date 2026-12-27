@@ -81,7 +81,34 @@ subtest 'writing' => sub {
 };
 
 subtest 'other programs' => sub {
+	all_are('runs', 'timeout -s KILL 60 npm test', 'timeout --signal=KILL -k 5 60 npm test', 'nice -n 5 npm test', 'nice npm test', 'env -u FOO BAR=1 npm test', 'env');
+	all_are('deny', 'timeout -k 5 60 npm ci', 'timeout --kill-after 5 60 npm ci', 'timeout --preserve-status 60 npm ci', 'nice npm ci', 'nice -n 5 npm ci', 'nice -5 npm ci', 'env -u FOO rm price.js', 'env -i rm price.js', 'env --unset FOO git push');
 	all_are('deny', 'curl http://example.com', 'wget x', 'ssh host', 'docker compose up', 'systemctl stop x', 'gh pr view 1', 'claude -p x', 'kill 1', 'pkill node', 'ln -s a b', 'timeout 5 curl x');
+};
+
+subtest 'the temporary folder' => sub {
+	my $try = '"${TMPDIR:-/tmp}/try"';
+	my @named = ("mkdir -p $try && cd $try && echo 1 > x", 'cd "${TMPDIR:-/tmp}" && echo 1 > x', "rm -rf $try", "node --test > $try", "find $try -delete", "cp price.js $try", "$mutate --data $try --file price.js -- node --test");
+	my @plain = ('cd "$TMPDIR" && rm -rf web', 'cd "$TMPDIR" && echo 1 > price.js', 'rm -rf "$TMPDIR/web"', 'node --test > ${TMPDIR}/out.txt', 'cp price.js "$TMPDIR/"');
+	all_are('runs', @named, @plain[1 .. 4]);
+	for my $value (undef, '') {
+		local $ENV{TMPDIR} = $value;
+		delete $ENV{TMPDIR} if !defined $value;
+		note 'TMPDIR is ', defined $value ? 'empty' : 'not set';
+		all_are('runs', @named, 'node "$TMPDIR/try.mjs"');
+		all_are('deny', @plain);
+	}
+	local $ENV{TMPDIR} = "$dir/web";
+	note 'TMPDIR is in the project';
+	all_are('deny', @named, @plain);
+};
+
+subtest 'tools that rewrite files' => sub {
+	all_are('runs', 'npx --no prettier --check .', 'pnpm exec eslint src', 'npx --no eslint --fix-dry-run src', 'npx --no vitest run', 'cargo fmt --check', 'cargo fmt --all -- --check', 'black --check .', 'python -m black --diff .',
+		'uv run ruff format --check', 'ruff check .', 'gofmt -l .', 'python -u -m pytest', 'npm test -w web', 'git ls-files | xargs grep -n -- --fix', 'grep -rn -e --write docs', 'sort -u price.js', 'black --version');
+	all_are('deny', 'npx --no prettier --write .', 'npx --no prettier -w .', 'pnpm exec eslint --fix src', 'pnpm eslint --fix src', 'pnpm prettier -w .', 'node_modules/.bin/eslint --fix', 'npm run lint -- --fix', 'ruff check --fix .',
+		'npx --no vitest run -u', 'pnpm vitest run --update', 'npx --no jest --updateSnapshot', 'npm test -- -u', 'pnpm --filter web test -u', 'yarn test --update', 'bun test -u', 'python -m pytest --snapshot-update', 'node --test --test-update-snapshots', 'go test ./... -update',
+		'gofmt -w .', 'go fmt ./...', 'cargo fmt', 'cargo fix', 'cargo clippy --fix', 'black .', 'python -m black .', 'uv run ruff format .', 'isort .', 'clang-format -i x.c', "$mutate --file price.js -- npm test -- -u");
 };
 
 subtest 'breaking code' => sub {
@@ -94,6 +121,10 @@ subtest 'breaking code' => sub {
 		"$mutate --recover --stop", "cat '$SCRIPTS/mutate.pl'", "perl -ne print '$SCRIPTS/mutate.pl'");
 	all_are('deny', "$mutate --file price.js -- 'cd web && npm ci'", "$mutate --file price.js --build 'npm install' -- node --test", "$mutate --file price.js -- npm ci", "$mutate --file price.js -- 'node --test > price.js'",
 		"$mutate --file price.js -- sh -c 'git stash'", "$mutate --file price.js --file cart.js -- node --test", 'perl "$MUTATE" --file price.js -- node --test');
+
+	all_are('runs', "'$SCRIPTS/mutate.pl' --data /tmp/data --file price.js -- node --test", "timeout 60 '$SCRIPTS/mutate.pl' --data /tmp/data --recover --stop", "$mutate --data ~\/.claude/plugins/data/x --file price.js -- node --test");
+	all_are('deny', "'$SCRIPTS/mutate.pl' --data /tmp/data --file cart.js -- node --test", "'$SCRIPTS/mutate.pl' --data /tmp/data --file price.js -- npm ci", 'tools/mutate.pl --file price.js -- node --test',
+		"$mutate --data . --file price.js -- node --test", "$mutate --data='$dir/web/data' --file price.js -- node --test", "$mutate --data data --recover --stop");
 
 	write_file("$dir/tools/mutate.pl", "1;\n");
 	all_are('deny', 'perl tools/mutate.pl --file price.js -- node --test', 'perl -w tools/mutate.pl --recover --stop');
@@ -120,7 +151,7 @@ subtest 'breaking code' => sub {
 };
 
 subtest 'the answer' => sub {
-	like((answer('rm price.js'))[1], qr/price\.js is in the project or holds it.*\$TMPDIR/, 'names the target and what to do instead');
+	like((answer('rm price.js'))[1], qr{price\.js is in the project or holds it.*"\$\{TMPDIR:-/tmp\}/NAME"}, 'names the target and what to do instead');
 	like((answer("echo 1 > pr\x{e9}s.js"))[1], qr/^pr\x{e9}s\.js is in the project/, 'a name with other letters');
 	like((answer("$mutate --file cart.js -- node --test"))[1], qr/^cart\.js differs from the last commit/, 'why a file is not broken');
 	like((answer("$mutate --file new.js -- node --test"))[1], qr/^git does not track new\.js/, 'an untracked file');

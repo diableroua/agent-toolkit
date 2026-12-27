@@ -26,15 +26,27 @@ sub run_through {
 	read_list($state, $scope, '') while $state->{at} < length $text;
 }
 
+# Programs that start another one, with their options whose value is the next word.
+my %STARTER = (
+	timeout => qr/^(?:-[ks]|--kill-after|--signal)\z/,
+	nice => qr/^(?:-n|--adjustment)\z/,
+	env => qr/^(?:-[uC]|--unset|--chdir)\z/,
+);
+
 # The program a command really starts and its arguments, without what only
 # stands before it: "FOO=1 sudo /usr/bin/git.exe push" is git, push.
 sub program {
 	my @words = @_;
 	while (@words) {
 		my $first = $words[0];
-		if ($first =~ /^(?:if|then|else|elif|do|while|until|!|\{|\}|time|command|exec|nohup|sudo|env|builtin|-\w+)\z/
+		if ($first =~ /^(?:if|then|else|elif|do|while|until|!|\{|\}|time|command|exec|nohup|sudo|builtin|-\w+)\z/
 			|| $first =~ /^[A-Za-z_]\w*\+?=/) { shift @words }
-		elsif ($first eq 'timeout') { splice @words, 0, 2 }
+		elsif (my $valued = $STARTER{$first}) {
+			shift @words;
+			while (@words && $words[0] =~ /^-/) { shift @words if shift(@words) =~ $valued }
+			# The time.
+			shift @words if $first eq 'timeout';
+		}
 		else { last }
 	}
 	return if !@words;

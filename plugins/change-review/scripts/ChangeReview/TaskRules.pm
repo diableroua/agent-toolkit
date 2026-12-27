@@ -3,7 +3,9 @@ package ChangeReview::TaskRules;
 # Decides which shell commands the reviewer of one task may run. It works in
 # the project itself, where it reads, runs the tests, and breaks code only with
 # mutate.pl. This stops mistakes, not a program bent on doing harm: it reads the
-# command, not what a script or a test does.
+# command, not what a script or a test does. So a script of a package that
+# writes, as "npm run format" may, stays open, and so does a tool that the list
+# of rewriting tools below does not name.
 
 use strict;
 use warnings;
@@ -17,8 +19,12 @@ use ChangeReview::Shell qw(run_through program nested);
 my $WINDOWS = $^O =~ /cygwin|msys/;
 my $MUTATE = dirname(__FILE__) . '/../mutate.pl';
 
-# Stands for $TMPDIR in a command: the one variable whose value is known here.
+# Stand for $TMPDIR and ${TMPDIR:-/tmp} in a command: the one variable whose
+# value is known here. Without a value the first is empty for the shell, and
+# what follows it means another place.
 my $TMPDIR = "\1";
+my $TMPDIR_OR_TMP = "\2";
+my $ADVICE = 'use "${TMPDIR:-/tmp}/NAME"';
 
 my %READS = map { $_ => 1 } qw(status diff log show blame grep ls-files ls-tree cat-file rev-parse rev-list merge-base describe);
 my %DELETES = map { $_ => 1 } qw(rm rmdir del rd remove-item unlink shred rimraf);
@@ -29,6 +35,21 @@ my %FETCHES = map { $_ => 1 } qw(pnpx bunx uvx pipx);
 # What changes packages, beside the words that installs() knows.
 my %CHANGES = map { $_ => 1 } qw(uninstall un rm unlink up upgrade prune dedupe rebuild unpublish it cit clean-install install-test install-ci-test download lock);
 my $CHANGES = qr{^(?:(?:npm|pnpm|yarn|bun|poetry) version \S|npm audit fix|go mod (?:tidy|vendor|edit|init)|uv (?:tool|venv))};
+
+# Tests, linters and formatters that rewrite files of the project: with an
+# option that any of them may have, with one of their own, or unless an option
+# makes them only check. These read and may look for such a word.
+my $READER = qr/^(?:git|find|xargs|[ef]?grep|rg|echo|printf)\z/;
+my $REWRITES = qr/^--(?:fix|fix-only|write|updateSnapshot|update-snapshots?|snapshot-update|test-update-snapshots)(?:=|\z)/;
+my $UPDATES = qr/^(?:-u|--?update)(?:=|\z)/;
+my %REWRITES_WITH = (
+	(map { $_ => $UPDATES } qw(vitest jest ava playwright)),
+	(map { $_ => qr/^-w\z/ } qw(prettier gofmt goimports shfmt)),
+	(map { $_ => qr/^(?:-i|--in-place)\z/ } qw(clang-format autopep8 yapf)),
+	rubocop => qr/^(?:-[aA]|--auto-?correct(?:-all)?)\z/,
+);
+my $CHECKS = qr/^(?:--check|--check-only|-c|--diff|--verify-no-changes|--version|--help|-h)\z/;
+my %REWRITES_UNLESS_CHECK = map { $_ => 1 } 'black', 'isort', 'rustfmt', 'ruff format', 'cargo fmt', 'cargo fix', 'go fmt', 'go fix', 'deno fmt', 'dotnet format';
 
 # Options whose value is the next word, so that it is not taken for a file, a
 # command or the name of a script.
@@ -73,13 +94,17 @@ sub refuse {
 sub shown {
 	my ($word) = @_;
 	$word =~ s/$TMPDIR/\$TMPDIR/g;
+	$word =~ s/$TMPDIR_OR_TMP/\${TMPDIR:-\/tmp}/g;
 	$word =~ s/\0/.../g;
 	return $word;
 }
 
 sub judge {
 	my ($text, $powershell, $scope) = @_;
-	$text =~ s/\$(?:TMPDIR\b|\{TMPDIR(?::?-\/tmp\/?)?\})/$TMPDIR/g if $text !~ /\bTMPDIR\+?=/;
+	if ($text !~ /\bTMPDIR\+?=/) {
+		$text =~ s/\$(?:TMPDIR\b|\{TMPDIR\})/$TMPDIR/g;
+		$text =~ s/\$\{TMPDIR:-\/tmp\/?\}/$TMPDIR_OR_TMP/g;
+	}
 	run_through($text, $powershell, $scope, \&command);
 }
 
@@ -88,6 +113,7 @@ sub command {
 	return if defined $why || $words->[0] eq 'command' && ($words->[1] // '') =~ /^-[vV]\z/;
 	my ($program, @args) = program(@$words) or return;
 	$program =~ s/\.(?:cmd|bat)\z//;
+	return rewriting($program) if rewrites($program, @args);
 
 	if ($program =~ /^(?:cd|chdir|pushd|popd|set-location|push-location|pop-location|sl)\z/) { enter($scope, $program, @args) }
 	elsif (my ($text, $powershell) = nested($program, @args)) { judge($text, $powershell, $program eq 'eval' ? $scope : {%$scope}) }
@@ -110,6 +136,11 @@ sub command {
 		shift @args while @args && $args[0] =~ /^-/ && $args[0] ne '-m';
 		command([@args[1 .. $#args]], $scope) if @args > 1 && $args[0] eq '-m';
 	}
+	elsif ($program eq 'mutate.pl') {
+		# program() has cut off the folder.
+		my ($script) = grep { lc basename(slashes($_)) eq $program } @$words;
+		mutation($scope, $script, @args);
+	}
 	elsif ($program =~ /^(?:perl|ruby)\z/) { interpreter($scope, $program, @args) }
 	elsif ($program eq 'sed') {
 		return if !grep { /^-[nErsuzb]*i|^--in-place/ } @args;
@@ -126,6 +157,19 @@ sub command {
 
 sub fetches {
 	refuse("$_[0] may fetch what it runs: call the installed tool instead, as npx --no NAME, pnpm exec NAME or node_modules/.bin/NAME.");
+}
+
+sub rewrites {
+	my ($program, @args) = @_;
+	return 0 if $program =~ $READER;
+	my $own = $REWRITES_WITH{$program};
+	return 1 if grep { $_ =~ $REWRITES || $own && $_ =~ $own } @args;
+	my ($verb) = operands($NONE, @args);
+	return ($REWRITES_UNLESS_CHECK{$program} || $REWRITES_UNLESS_CHECK{ "$program " . ($verb // '') }) && !grep { $_ =~ $CHECKS } @args;
+}
+
+sub rewriting {
+	refuse("$_[0] would rewrite files of the project here: run it so that it only checks, without --fix, --write or an update of snapshots, or with --check.");
 }
 
 sub says_no { return scalar grep { /^--no(?:-install)?\z/ } @_ }
@@ -206,7 +250,8 @@ sub manager {
 	my @rest = after_options($VALUED{$program} // $VALUED{manager}, @args);
 	splice @rest, 0, 2 if $program =~ m{^yarn} && ($rest[0] // '') eq 'workspace';
 	# "uv pip install", but not the "add" of "pnpm vitest -t add".
-	my ($verb, $next) = map { $_ // '' } @rest[0, 1];
+	my ($verb, $next) = @rest;
+	$_ //= '' for $verb, $next;
 	my @words = grep { !m{^(?:-|\z)} } $verb, $next;
 	if ($program eq 'npm' && $verb eq 'exec') {
 		my ($end) = grep { $args[$_] eq '--' } 0 .. $#args;
@@ -222,6 +267,12 @@ sub manager {
 		|| "$program @words" =~ $CHANGES
 		# Alone it installs.
 		|| $program =~ m{^yarn} && !@words && !grep { m{^(?:-v|--version|-h|--help)\z} } @args;
+	return if defined $why || !@rest;
+	# "npm test -- -u" hands the option on to the test tool.
+	my $script = $verb =~ m{^(?:run|run-script|test|t)\z};
+	if ($script) { rewriting("$program $verb") if grep { $_ =~ $UPDATES } @rest }
+	# "pnpm prettier" is "pnpm exec prettier".
+	elsif ($program =~ m{^(?:pnpm|yarn|yarnpkg|bun)\z}) { command(\@rest, $scope) }
 }
 
 # perl and ruby: a run of mutate.pl, or files changed in place.
@@ -275,7 +326,8 @@ sub whole {
 	my ($scope, $word) = @_;
 	return undef if $word =~ /\0/;
 	$word = slashes($word) if $WINDOWS;
-	$word =~ s{^$TMPDIR}{slashes($ENV{TMPDIR} || '/tmp')}e;
+	return undef if $word =~ /^$TMPDIR/ && !length($ENV{TMPDIR} // '');
+	$word =~ s{^(?:$TMPDIR|$TMPDIR_OR_TMP)}{slashes($ENV{TMPDIR} || '/tmp')}e;
 	$word =~ s{^~(?=/|\z)}{$ENV{HOME} // '~'}e;
 	return $word if $word =~ m{^(?:/|[A-Za-z]:)};
 	return defined $scope->{dir} ? "$scope->{dir}/$word" : undef;
@@ -322,16 +374,17 @@ sub trees {
 sub top { return (lines(git($_[0], 'rev-parse', '--show-toplevel')))[0] }
 
 # Refuses a target in the project or in Claude's own folder. What deletes a
-# folder must not stand above them either.
+# folder must not stand above them either. The data of mutate.pl belong into
+# Claude's folder.
 sub written {
-	my ($scope, $word, $deletes) = @_;
+	my ($scope, $word, $deletes, $data) = @_;
 	return if defined $why || $word eq '' || $word eq '-' || $word eq '/dev/null';
 	my $shown = shown($word);
 	# Of a pattern, and of a name with an unknown part, the folder is known.
 	my $path = $word;
 	$path =~ s{[^/\\]*[\0*?\[\{].*}{}s if $path !~ m{^(?:[A-Za-z]:)?[/\\]*\0};
 	$path = whole($scope, $path)
-		// return refuse("Only the shell knows where $shown is: write the path out, or use \"\$TMPDIR/NAME\".");
+		// return refuse("Only the shell knows where $shown is: write the path out, or $ADVICE.");
 	my @places = real($path);
 	# In Git Bash the drives are below it, though Windows has it in a folder.
 	my $everything = $deletes && $path =~ m{^/+\z};
@@ -341,9 +394,9 @@ sub written {
 		my ($folder) = @_;
 		return grep { inside($_, $folder) || $deletes && inside($folder, $_) } @places;
 	};
-	return refuse("$shown is in the project or holds it, and there this review writes, moves and deletes nothing: use a folder in \"\$TMPDIR\", and mutate.pl to break code.")
+	return refuse("$shown is in the project or holds it, and there this review writes, moves and deletes nothing: $ADVICE, and mutate.pl to break code.")
 		if $everything || grep { $hits->($_) } projects();
-	refuse("$shown belongs to Claude Code: use a folder in \"\$TMPDIR\" instead.") if defined $ENV{HOME} && $hits->(real("$ENV{HOME}/.claude"));
+	refuse("$shown belongs to Claude Code: $ADVICE instead.") if !$data && defined $ENV{HOME} && $hits->(real("$ENV{HOME}/.claude"));
 }
 
 sub mutation {
@@ -356,6 +409,7 @@ sub mutation {
 	local $SIG{__WARN__} = sub { };
 	Getopt::Long::Configure('no_auto_abbrev', 'no_ignore_case');
 	Getopt::Long::GetOptionsFromArray(\@args, \%opt, 'data=s', 'file=s', 'seconds=i', 'build=s', 'tests-ran', 'recover', 'stop:s', 'hook=s', 'wait=f', 'proof=s') or return;
+	written($scope, $opt{data}, 0, 1) if defined $opt{data};
 	return if $opt{recover} || !defined $opt{file};
 	committed($scope, $opt{file});
 	judge($opt{build}, 0, {%$scope}) if defined $opt{build};
