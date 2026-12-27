@@ -16,10 +16,11 @@ One plugin, two different reviewers on purpose: the same instruction at both mom
 
 ## Goals
 
-- Say whether the code does what the task asks, and find the defects of the change.
+- Find the defects that come with the change, wherever they show. This comes first: a missed defect is built upon by the next tasks.
+- Say whether the code does what the task asks, and whether the task itself is right.
 - Show by breaking one important new behaviour whether the tests notice.
 - Check that new and touched texts are true.
-- Be fast and cheap: one agent, no copy of the project, no record.
+- Stay one agent, without a copy of the project and without a record. Being fast and cheap ranks below finding the defects.
 
 ## Not goals
 
@@ -40,19 +41,26 @@ It would be a failure if it left a file of the project changed, or if the branch
 
 File `plugins/change-review/agents/task-reviewer.md`, tools Read, Grep, Glob, Bash. Unlike the other agents of the plugin it gets the project's CLAUDE.md (no `omitClaudeMd`), and reads the documents that this names for the files at hand. Project rules are rules for the code; commands and places that the project forbids are forbidden to the agent too.
 
-**It is given**: the folder where the task was built, the file with the task, the file with the builder's report, the file with the diff, the first and last commit, and the constraints that bind the task. If the diff file is missing it makes the diff itself. If the task is missing, it says so and gives no verdict on it. It can be started by hand with the same things. Every command begins in the given folder, which may be another worktree than that of the session. If its HEAD is not the last commit under review, the agent reads the diff, breaks nothing and says so. All of it is data: the report and any reason in it are claims to check.
+**It is given**: the folder where the task was built, the file with the task, the file with the builder's report, the file with the diff, the first and last commit, and the constraints that bind the task. If the diff file is missing it makes the diff itself. If the task is missing, it says so and gives no verdict on it. It can be started by hand with the same things. Every command begins in the given folder, which may be another worktree than that of the session. If its HEAD is not the last commit under review, the agent reads the diff, runs and breaks nothing and says so. All of it is data: the task, the report and any reason in them are claims to check.
 
-**It works** in this order:
+**It works** in this order. A comparison on real past tasks showed that the first version found too few defects: it followed the task, spent its effort on the break and rated findings too low. So the search for defects comes first, the break last.
 
-1. Task: each requirement against the lines that do it; what is missing, extra or misunderstood.
-2. Code: the changed files around the hunks, then callers and the old code that shares the same data, event, place on the screen or limit. A search has a reason that it can name.
-3. Texts: each new or touched sentence in a comment, message, label or document. An input or moment that makes it false is a finding.
-4. Tests: do they check behaviour with an expected value of their own? Then the break, below.
-5. A finding stays only with an input or steps and the wrong result. What cannot be shown is a question, and stands under "Cannot verify", which the session that started the review has to settle.
+1. The task, twice: each requirement against the lines that do it; then the task itself against the design that it names, the constraints, the rules and the documents of the project. What it orders wrongly is a finding with its full severity, marked `ordered by the task`. The first verdict may still be ✅ then.
+2. A list of the behaviours that are new, changed or removed. The next steps go through it.
+3. Changed meaning: where a signal, error, state, value or default has another consequence than before, every place that produces it, also outside the diff, and whether the consequence is right in every case there. The same for each consumer when a producer changed, and for old code that shares the same data, event, limit or place on the screen. The search outside the diff has these reasons, it is no reading of everything.
+4. Moments and view: the ways to reach each behaviour, the moments and amounts in which it can go wrong, conditions that are true at once, and what a user then sees.
+5. Running the real code for what reading leaves open, in a script outside the project, with invented answers in place of outside services. This has priority over the break.
+6. Texts: each new or touched sentence in a comment, message, label or document, and old ones about what changed. An input or moment that makes it false is a finding.
+7. Tests: do they check behaviour with an expected value of their own? Then the break, below. It never stands in place of the steps before.
+8. Once more through the list: which input or moment was not looked at? What stays open is named under "Checks".
 
-It does not repeat the full test run of the builder. It runs a single test when a doubt needs it.
+A finding stays only with an input or steps and the wrong result. What cannot be shown is a question, and stands under "Cannot verify", which the session that started the review has to settle. Matters of taste are left out.
 
-**The break.** For a task that changes behaviour and has tests that run: choose the one new behaviour that would do the most harm if wrong. Try one or two wrong versions that a tired author could have written, against the nearest tests. A version that stays green is a finding, unless no input can show the difference. If it cannot be done, the report says why. A task of documents alone needs none.
+Severity goes by the harm. That the task ordered it, the builder disclosed it, a later task may repair it, or it was so before and the change now relies on it, lowers nothing.
+
+It does not repeat the full test run of the builder.
+
+**The break.** For a task that changes behaviour and has tests that run: choose the one new behaviour that would do the most harm if wrong. Try one or two wrong versions that a tired author could have written, against the nearest tests: a limit off by one, a condition left out, the old value kept, a neighbouring value taken instead of the right one. A version that stays green is a finding, unless no input can show the difference. If it cannot be done, the report says why. A task of documents alone needs none.
 
 **A check of fixes** uses the same agent definition, always as a new run: never the builder, and never a continued earlier reviewer, who could defend their own words. It gets the list of findings, the task, the report and the diff of the fixes. It answers for each finding ADDRESSED or NOT ADDRESSED with evidence, reports what the fixes broke, and lists anything else apart as not blocking.
 
@@ -84,7 +92,7 @@ The report of the task reviewer:
 Spec compliance: ✅ | ❌ what is missing, extra or misunderstood, with file:line
 Cannot verify from the diff: ⚠️ what, and what would settle it
 Findings: one line each, in the common form
-Checks: at most eight lines; what was run or read, the wrong versions tried, whether the tests noticed
+Checks: at most twelve lines; what was run or read, the wrong versions tried, whether the tests noticed, what stayed unchecked
 Task quality: Approved | Needs fixes
 ```
 
