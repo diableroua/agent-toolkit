@@ -70,9 +70,13 @@ PERL
 		open STDERR, '>&', \*STDOUT;
 		exec $^X, "$SCRIPTS/mutate.pl", '--data', $data, '--file', 'price.js', '--', $^X, 'wait.pl';
 	}
-	ok(wait_for(sub { -s "$dir/../hangs" }), 'the test hangs on the mutant') or return;
+	my $hangs = ok(wait_for(sub { -s "$dir/../hangs" }), 'the test hangs on the mutant');
 	kill 'KILL', $pid;
 	waitpid $pid, 0;
+	if (!$hangs) {
+		diag(read_file("$dir/../said") // 'it said nothing');
+		return;
+	}
 	kill 'KILL', read_file("$dir/../hangs");
 	like(read_file("$dir/price.js"), qr/= 2;/, 'the mutant stays in the file');
 

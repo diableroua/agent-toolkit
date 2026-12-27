@@ -50,7 +50,9 @@ subtest 'the names of change-review' => sub {
 	my $agent = read_file("$other/agents/task-reviewer.md");
 	ok(defined $agent, 'change-review has this agent') or return;
 	my @input = $text =~ /`(\w+:[^`]*)`/g;
-	ok(@input, 'the text names what the agent is given');
+	for my $line (qw(Folder Task Report Diff Commits Constraints Findings)) {
+		ok((grep { /^$line:/ } @input), "the text names the line $line");
+	}
 	ok(index($agent, "`$_`") >= 0, "the agent knows the line $_") for @input;
 };
 
