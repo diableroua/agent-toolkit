@@ -313,7 +313,7 @@ sub code_root {
 
 # Remembers the project as it is, then gives the copies dependencies of their own.
 sub give_dependencies {
-	my @folders = $only_words ? () : ChangeReview::Copy::folders($repo);
+	my @folders = ChangeReview::Copy::folders($repo);
 	my $before = $opt{fixes} ? slashes($opt{fixes}) : '';
 	# Nothing was installed since the review: its copy still fits.
 	my ($earlier) = $before ne '' ? slurp("$before/state") =~ /^copy\t(.+)/m : ();
@@ -325,9 +325,10 @@ sub give_dependencies {
 			. ChangeReview::Project::repair($repo);
 	}
 	$change->{installed} = [];
-	return if !@folders || $change->{root} eq $repo;
-	if ($same && !%{ $same->{dependencies} }) {
-		@folders = grep { -d "$earlier/$_" } @folders;
+	# Remembered in any case, as the check at the end looks at all of them, but documents need no copy.
+	return if $only_words || !@folders || $change->{root} eq $repo;
+	# A review of documents only made a copy without any.
+	if ($same && !%{ $same->{dependencies} } && !grep { !-d "$earlier/$_" } @folders) {
 		ChangeReview::Copy::borrow_dependencies($earlier, $change->{root}, @folders);
 	}
 	elsif (my $why = ChangeReview::Copy::copy_dependencies($repo, $change->{root}, \@folders, $walk)) {

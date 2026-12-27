@@ -185,6 +185,30 @@ subtest 'the check of the fixes' => sub {
 	like(collect($repo, 'uncommitted')->{change}, qr/in the copy: none/, 'a change of documents needs none');
 };
 
+# Documents need no dependencies, but the state of the project is still remembered.
+subtest 'a change of documents only' => sub {
+	my $repo = repo();
+	commit_file($repo, '.gitignore', "node_modules/\n");
+	write_file("$repo/node_modules/left/index.js", "1\n");
+	write_file("$repo/notes.md", "words\n");
+	my $got = collect($repo, 'uncommitted');
+	like($got->{change}, qr/in the copy: none/, 'nothing is copied');
+	my $check = sub { my ($said, $code) = run_script($repo, 'record.pl', '', 'check', $_[0]{material}); return "$code: $said" };
+	like($check->($got), qr/^0: The review left the project as it was\.\n\z/, 'and nothing counts as changed');
+
+	write_file("$repo/notes.md", "better words\n");
+	my $words = collect($repo, '--fixes', $got->{material});
+	like($words->{change}, qr/in the copy: none/, 'the same for a fix in documents');
+	like($check->($words), qr/^0: The review left/, 'and its check');
+
+	write_file("$repo/price.js", "2\n");
+	my $code = collect($repo, '--fixes', $words->{material});
+	is(read_file("$code->{first}/node_modules/left/index.js"), "1\n", 'a fix in code after it gets the packages');
+
+	write_file("$repo/node_modules/left/index.js", "newer\n");
+	like($check->($words), qr/^3: THE INSTALLED DEPENDENCIES CHANGED.*\n  node_modules\/left\/index\.js\n/s, 'a real change is still seen');
+};
+
 subtest 'too much to copy' => sub {
 	my $repo = repo();
 	commit_file($repo, '.gitignore', "node_modules/\n");
