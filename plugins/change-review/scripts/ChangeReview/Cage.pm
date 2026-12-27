@@ -5,18 +5,21 @@ package ChangeReview::Cage;
 
 use strict;
 use warnings;
+use Exporter 'import';
 use ChangeReview::Git qw(slashes);
 use ChangeReview::Shell qw(run_through program nested);
 
-my %FORBIDDEN = map { $_ => 1 } qw(
+our @EXPORT_OK = qw(%FORBIDDEN %INSTALLER %WRITER denied installs);
+
+our %FORBIDDEN = map { $_ => 1 } qw(
 	git gh hub svn hg claude
 	curl wget ssh scp sftp rsync ftp telnet nc invoke-webrequest invoke-restmethod
 	docker podman kubectl helm terraform ansible aws gcloud az systemctl service launchctl
 	rm rmdir del rd remove-item mklink ln shutdown kill pkill killall taskkill
 );
-my %INSTALLER = map { $_ => 1 } qw(npm pnpm yarn bun deno pip pip3 pipx uv poetry conda cargo gem bundle composer go brew apt apt-get dnf choco winget);
+our %INSTALLER = map { $_ => 1 } qw(npm pnpm yarn bun deno pip pip3 pipx uv poetry conda cargo gem bundle composer go brew apt apt-get dnf choco winget);
 
-my %WRITER = map { $_ => 1 } qw(cp mv tee touch truncate chmod chown install dd patch set-content add-content out-file copy-item move-item new-item);
+our %WRITER = map { $_ => 1 } qw(cp mv tee touch truncate chmod chown install dd patch set-content add-content out-file copy-item move-item new-item);
 my $LINKED = qr{(?<![\w.-])(?:node_modules|\.venv|venv|vendor)(?:/|\z|(?=["'\s]))};
 
 # Returns the hook's JSON: a refusal, or nothing.
@@ -25,7 +28,11 @@ sub answer {
 	return '' if !eval { require JSON::PP; 1 };
 	my $call = eval { JSON::PP->new->utf8->decode($input) } or return '';
 	my $why = refusal($call->{tool_input}{command} // '', $call->{cwd} // '');
-	return '' if !defined $why;
+	return defined $why ? denied($why) : '';
+}
+
+sub denied {
+	my ($why) = @_;
 	return JSON::PP->new->utf8->canonical->encode({
 		hookSpecificOutput => {
 			hookEventName => 'PreToolUse', permissionDecision => 'deny', permissionDecisionReason => $why,

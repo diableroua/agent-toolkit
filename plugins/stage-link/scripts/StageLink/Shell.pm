@@ -18,6 +18,8 @@ our $UNKNOWN = "\0";
 
 # Calls $handler->(\@words, $scope) for each command in order. $scope is a hash
 # that lives as long as the shell: a subshell gets a copy.
+# If it has a code reference as {redirect}, that is called with the target and
+# $scope for each redirection of output to a file.
 sub run_through {
 	my ($text, $powershell, $scope, $handler) = @_;
 	my $state = { text => $text, at => 0, ps => $powershell, handler => $handler };
@@ -59,7 +61,11 @@ sub read_list {
 	my $ps = $s->{ps};
 	my $add = sub { $word = ($word // '') . $_[0] };
 	my $end_word = sub {
-		if (defined $word) { $skip ? ($skip = 0) : push @words, $word }
+		if (defined $word) {
+			if (!$skip) { push @words, $word }
+			elsif ($skip eq 'output' && $scope->{redirect}) { $scope->{redirect}->($word, $scope) }
+			$skip = 0;
+		}
 		undef $word;
 	};
 	my $end_command = sub {
@@ -105,10 +111,10 @@ sub read_list {
 				push @heredocs, $1 // $2 // $3;
 			}
 			elsif (/\G&?[<>]+\|?(?:&[\d-]*)?/gc) {
-				my $complete = $& =~ /&[\d-]+\z/;
+				my $sign = $&;
 				undef $word if defined $word && $word =~ /^\d\z/;
 				$end_word->();
-				$skip = !$complete;
+				$skip = $sign =~ /&[\d-]+\z/ ? 0 : $sign =~ />/ ? 'output' : 'input';
 			}
 			elsif (!defined $word && /\G#[^\n]*/gc) { }
 			elsif (/\G\r?\n/gc) {
