@@ -69,6 +69,7 @@ our @LIST = (
 		id => 'build', plugin => 'superpowers', skills => ['subagent-driven-development', 'executing-plans'], needed => 'large',
 		why => 'every change that is not small', proof => 'commits on the branch, and no task left in the ledger while it exists',
 		says => [
+			[with => 'change-review', "Where the skill has each task reviewed, the agent change-review:task-reviewer does it, unless the project names a reviewer of its own; if there is no such agent here, the skill's own reviewer stays. Its prompt is these lines and not the skill's template, which forbids what this agent does: `Folder:` (where the task was built), `Task:`, `Report:` and `Diff:` (the files), `Commits: BASE..HEAD`, `Constraints:` (word for word from the plan). Its blocker, major and minor are Critical, Important and Minor there. Fixes are checked by a new run of the same agent, with `Findings:` as one more line: never by the builder, and never by continuing the earlier reviewer. The model is chosen as the skill says."],
 			[with => 'evidence-tests', "After the last task: evidence-tests:prove for the tasks that the plan marks with `$MARK`, if there are any, and a commit of its tests."],
 			[with => 'change-review', 'Then the final review. In this project it is change-review:review over the whole branch, {default}...HEAD, in place of the reviewer that the skill names; a hook refuses that one.'],
 			'Then superpowers:finishing-a-development-branch. Each of these begins by itself, without a question.',

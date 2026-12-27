@@ -43,6 +43,7 @@ One list, `scripts/StageLink/Stages.pm`, holds the process. The texts of the hoo
 - **A small change** (up to 60 changed lines in up to 3 files, tests and lock files not counted) that was shown whole and approved needs only the review and the merge. A fix of a line or two is just made.
 - **Any other stage is left out only by you.** Claude gives its reason, and the question comes from a hook, so nothing is dropped behind your back. The question names a size: when the branch grows past it, the yes does not hold any more. It holds for its branch only; given on the default branch, for the first branch made from that commit. The reason is kept and shown once more in the question before the merge.
 - **You are asked** about the design, the plan and the merge. In between the stages follow each other. On a task branch of this process blockers and majors of the review are fixed without asking, in the work of others they are only reported; the rest is listed beside the merge question. Commits on a task branch need no question, a commit on the default branch does. Merging, pushing and publishing stay separate decisions.
+- **Each task is reviewed inside the build** where the skill has it reviewed: by the agent `change-review:task-reviewer`, unless the project names a reviewer of its own. Without that agent, as with an older change-review, the reviewer of Superpowers stays. It is no stage and leaves no record, so the question before a merge says nothing about it.
 - **Parts that do not depend on each other** (no common files, state or order) can become separate plans, each in its own worktree and branch, built at the same time by agents, reviewed separately and merged one by one with all tests after each merge. Claude offers this with the plan and says when it is not worth it. Superpowers splits work into plans too, but builds one after the other.
 
 ## What is guaranteed and what is text
@@ -57,7 +58,7 @@ Hooks guarantee that a text arrives and that a question is asked. Whether Claude
 | before a merge or push into the default branch: a question that names the stages that are missing, failed, unfinished or were left out | no commit on the default branch |
 | your yes before a stage is recorded as left out | that Claude raises a doubt instead of dropping a stage; the merge question shows what was dropped |
 | the final reviewer of Superpowers is refused where change-review does this | the lines in the plan that mark risky tasks |
-| the ledger of Superpowers, with the decisions made during the build, is copied before it is deleted | |
+| the ledger of Superpowers, with the decisions made during the build, is copied before it is deleted | that change-review reviews each task of the build |
 
 - The hooks see what Claude runs: not your own terminal, not scripts or aliases that merge. The question is a reminder, not a protection. Claude could also write a consent straight into the record, past the question.
 - `git merge`, `git pull` of another branch, `git push` and `gh pr merge` are read from the command line. If something goes into the default branch and what it is cannot be read (a variable, a commit that is not here), it asks. A rebase, reset, cherry-pick or `branch -f` on the default branch is not asked about at once, but at the push.
@@ -85,7 +86,7 @@ To see where a branch stands: `perl scripts/stage.pl status` in its folder.
 
 Measured with Sonnet, in small invented projects:
 
-- **Text:** about 1,300 tokens for a change that goes through all stages, estimated from the length of the texts: 250 at the start of a session, 80 to 450 at the start of a stage. In a project without the process: none.
+- **Text:** about 1,400 tokens for a change that goes through all stages, estimated from the length of the texts: 250 at the start of a session, 80 to 450 at the start of a stage. In a project without the process: none.
 - **Work:** the stages cost far more than this plugin. A feature with design, plan, build, proof and review cost about $1, a small change with its review about $0.30, a typo $0.05. A larger model and a larger project cost more.
 - **Time of the hooks**, on a Windows computer where starting Perl alone takes 0.04 s: 0.05 s for every shell command, 0.25 to 0.35 s for one that deletes, 0.3 to 0.5 s for a push of a branch, about 1.2 s before a merge and 0.3 s after it, 0.4 s at the start of a session, 0.6 s at the start of a stage, 0.1 s at the end of a turn and about 1 s on a branch with open stages. On a computer under full load two to three times as much.
 

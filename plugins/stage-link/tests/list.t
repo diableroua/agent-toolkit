@@ -41,6 +41,19 @@ subtest 'our words only' => sub {
 	}
 };
 
+subtest 'the names of change-review' => sub {
+	my $other = "$PLUGIN/../change-review";
+	plan(skip_all => 'change-review is not beside this plugin') if !-d $other;
+	my ($build) = grep { $_->{id} eq 'build' } @list;
+	my ($text) = grep { /change-review:task-reviewer/ } StageLink::Stages::lines($build, { 'change-review' => 1 });
+	ok($text, 'the build names the reviewer of single tasks') or return;
+	my $agent = read_file("$other/agents/task-reviewer.md");
+	ok(defined $agent, 'change-review has this agent') or return;
+	my @input = $text =~ /`(\w+:[^`]*)`/g;
+	ok(@input, 'the text names what the agent is given');
+	ok(index($agent, "`$_`") >= 0, "the agent knows the line $_") for @input;
+};
+
 subtest 'the names of Superpowers' => sub {
 	my $dir = $ENV{SUPERPOWERS_DIR} or plan(skip_all => 'SUPERPOWERS_DIR is not set');
 	like(read_file("$dir/.claude-plugin/plugin.json"), qr/"version": "\Q$StageLink::Stages::TESTED\E"/, 'it is the tested version');
@@ -51,6 +64,7 @@ subtest 'the names of Superpowers' => sub {
 	like(read_file("$dir/skills/writing-plans/SKILL.md"), qr/^\*\*Spec:\*\*.*^### Task N/ms, 'and its spec, and numbers its tasks');
 	like(read_file("$dir/skills/requesting-code-review/code-reviewer.md"), $StageLink::Stages::REVIEWER, 'the final reviewer is known by its words');
 	unlike(read_file("$dir/skills/subagent-driven-development/$_"), $StageLink::Stages::REVIEWER, "$_ is not taken for it") for qw(task-reviewer-prompt.md implementer-prompt.md re-review-prompt.md);
+	like(read_file("$dir/skills/subagent-driven-development/task-reviewer-prompt.md"), qr/\Q$_\E/, "the reviewer of a task speaks of $_") for 'Critical', 'Important', 'Minor', 'Spec Compliance', 'Task quality';
 	like(read_file("$dir/skills/subagent-driven-development/scripts/sdd-workspace"), qr{\.superpowers/sdd}, 'the ledger is where it is looked for');
 	like(read_file("$dir/skills/executing-plans/SKILL.md"), qr/`Task <N>: complete/, 'and says which tasks are complete');
 };
