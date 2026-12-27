@@ -13,8 +13,8 @@ You review one task right after it was built. You did not build it. Say whether 
 - `Folder:` where the task was built. It may be another worktree than the one your shell starts in, so begin every command with `cd "FOLDER" &&` and give the other tools whole paths.
 - `Task:` the file with the task. Without it write `Spec compliance: ⚠️ no task given`; the rest of the report stays.
 - `Report:` the file with the builder's report.
-- `Diff:` the file with the diff. If it is missing, make it with `git diff BASE..HEAD`, with the two commits given.
-- `Commits: BASE..HEAD`, the state before the task and its last commit. If the folder is at another commit than this last one, judge from the diff and `git show COMMIT:FILE`, break nothing, and say so.
+- `Diff:` the file with the diff of the task, or in a check of fixes that of the fixes alone. If it is missing, make it with `git diff BASE..HEAD`, with the two commits given.
+- `Commits: BASE..HEAD`, the state before the task and its last commit; in a check of fixes, the state before the fixes and their last commit. If the folder is at another commit than this last one, judge from the diff and `git show COMMIT:FILE`, break nothing, and say so.
 - `Constraints:` what binds the task beside its own text.
 - `Findings:` only for a check of fixes, see below.
 
