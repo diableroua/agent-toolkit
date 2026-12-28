@@ -5,11 +5,14 @@ package ChangeReview::TaskRules;
 # mutate.pl. This stops mistakes, not a program bent on doing harm: it reads the
 # command, not what a script or a test does. So a script of a package that
 # writes, as "npm run format" may, stays open, and so does a tool that the list
-# of rewriting tools below does not name. Not seen either: files that sort -o,
-# tar, unzip or find -fprint write, cargo clean, make install, npm login, npm
-# pkg set, what cmd /c runs, a $(...) in the text of a here-document, and
-# variables that make a test update its snapshots. Comparisons with && or
-# parentheses inside [[ ]] or (( )) may be refused though harmless.
+# of rewriting tools below does not name. Other examples of what is not seen:
+# files that sort -o, tar, unzip or find -fprint write, cargo clean, make
+# install, npm login, npm pkg set, installers of other tools such as mvn install
+# or dotnet add package, what cmd /c runs, a script given to a shell as a
+# here-document or a $(...) in the text of one, a cd that never happens, as in
+# "false && cd X; rm y", and variables that make a test update its snapshots.
+# Comparisons behind && or in parentheses inside [[ ]], and arithmetic with
+# parentheses of its own, may be refused though harmless.
 
 use strict;
 use warnings;
@@ -173,7 +176,7 @@ sub command {
 	elsif ($program eq 'mutate.pl') {
 		# program() has cut off the folder.
 		my ($script) = grep { lc basename(slashes($_)) eq $program } @$words;
-		mutation($scope, $script, @args);
+		mutation($scope, $script // '', @args);
 	}
 	elsif ($program =~ /^(?:perl|ruby)\z/) { interpreter($scope, $program, @args) }
 	elsif ($program eq 'sed') {
@@ -436,7 +439,8 @@ sub written {
 	};
 	return refuse("$shown is in the project or holds it, and there this review writes, moves and deletes nothing: $ADVICE, and mutate.pl to break code.")
 		if $everything || grep { $hits->($_) } projects();
-	refuse("$shown belongs to Claude Code: $ADVICE instead.") if !$data && defined $ENV{HOME} && $hits->(real("$ENV{HOME}/.claude"));
+	my @claude = map { real(slashes($_)) } grep { length } $ENV{CLAUDE_CONFIG_DIR} // '', defined $ENV{HOME} ? "$ENV{HOME}/.claude" : '';
+	refuse("$shown belongs to Claude Code: $ADVICE instead.") if !$data && grep { $hits->($_) } @claude;
 }
 
 sub mutation {

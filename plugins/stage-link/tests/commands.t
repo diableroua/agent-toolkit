@@ -33,7 +33,7 @@ subtest 'on main' => sub {
 		"git -C '$dir' merge cart", 'git merge -m "$(cat <<\'EOF\'' . "\nBring it\nEOF\n)\" cart",
 		'git checkout price.js && git merge cart', 'git checkout -- cart && git merge cart', q(bash -c 'git merge cart'), '"/c/Program Files/Git/cmd/git.exe" merge cart',
 		'git pull . cart', 'git pull origin cart', 'git merge origin/cart', 'if true; then git merge cart; fi', 'git checkout cart && git checkout - && git merge cart',
-		'/usr/bin/env git merge cart', 'timeout.exe 60 git merge cart', 'sudo -u root git merge cart',
+		'/usr/bin/env git merge cart', 'timeout.exe 60 git merge cart', 'stdbuf -o L git merge cart', 'env -S "git merge cart"', '(( 3 > 2 )) && git merge cart', 'sudo -u root git merge cart',
 	);
 	like(asked($dir, '& "C:\Program Files\Git\cmd\git.exe" merge cart', tool_name => 'PowerShell'), $stages, 'PowerShell');
 	like(asked($dir, $_), $unread, $_) for 'git merge "$(git rev-parse cart)"', 'git merge $BRANCH', 'git merge nowhere', 'git pull origin "$B"', 'cd /nowhere; git merge nowhere', 'git push origin "$(git rev-parse cart):main"';

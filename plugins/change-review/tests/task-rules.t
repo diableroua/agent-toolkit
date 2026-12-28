@@ -7,6 +7,7 @@ use JSON::PP ();
 use Test::More;
 use Sandbox;
 use ChangeReview::Git ();
+use ChangeReview::Copy ();
 
 # What the reviewer of one task may run in the project itself. With words as
 # arguments, only the parts run whose name holds one of them.
@@ -96,6 +97,21 @@ part 'tests and checks' => sub {
 };
 
 part 'writing' => sub {
+	all_are('runs', '(( 3 > 2 ))', 'if (( $? > 0 )); then echo failed; fi', '(( i > 3 )) && echo x', 'for ((i = 9; i > 3; i--)); do echo $i; done', '((a[1] > 2 && b >= 3))');
+	all_are('deny', '( (rm price.js) )', '((rm price.js))', '((rm web))', '((rm -rf web))', '((rm -rf *))', '((git stash))', '((rm price.js); echo x)', '(( $(echo 1 > price.js) > 2 ))', '(( 3 > 2 )) > price.js', '(( 3 > 2 )) && echo 1 > price.js');
+	{
+		local $ENV{CLAUDE_CONFIG_DIR} = "$dir/../claude files";
+		my $settings = "'$dir/../claude files/settings.json'";
+		all_are('deny', "echo 1 > $settings", 'echo 1 > ~/.claude/settings.json', "rm -rf '$dir/../claude files'");
+		all_are('runs', "cat $settings", "echo 1 > '$dir/../claude notes'");
+	}
+	SKIP: {
+		write_file("$dir/../elsewhere/x.js", "1\n");
+		ChangeReview::Copy::make_links("$dir/../setup", ["$dir/link", "$dir/../elsewhere"]);
+		skip 'links cannot be made here', 4 if !-l "$dir/link";
+		all_are('deny', 'rm link', 'rm -rf link/', 'mv link /tmp/');
+		is(decision('rm link/x.js'), 'runs', 'a file behind a link is where the link leads');
+	}
 	all_are('runs', '[[ 2 > 1 ]] && echo x', 'if [[ b > a ]]; then npm test; fi', 'echo $((3 > 2))', 'echo "$((3 > 2))"');
 	all_are('deny', '[[ 2 > 1 ]] > price.js', '[[ 2 > 1 ]]>price.js', '[[ 2 > 1 ]] && echo 1 > price.js', 'echo "[[" > price.js', '[[ -n $(echo 1 > price.js) ]]', '[[ 2 > 1 ]] 2> price.js', 'while [[ b > a ]]; do rm price.js; done', 'echo $((3 > 2)) > price.js', 'echo $(( $(echo 1 > price.js) > 2 ))', 'echo "$(( $(echo 1 > price.js) > 2 ))"', 'echo $( (echo 1) > price.js)', 'echo "$( (echo 1) > price.js)"');
 	all_are('deny', 'git ls-files | xargs --max-args 1 rm', 'git ls-files | xargs --delimiter "\n" rm', 'git ls-files | xargs rm -I');
@@ -134,6 +150,8 @@ part 'the folder of the command' => sub {
 };
 
 part 'other programs' => sub {
+	all_are('runs', 'stdbuf -oL npm test', 'stdbuf -o L -e 0 npm test', 'setsid -w npm test', 'env -S "npm test"', 'env -S "FOO=1 node" --test');
+	all_are('deny', 'stdbuf -oL rm price.js', 'stdbuf -o L rm price.js', 'stdbuf --output L --error=0 rm price.js', 'setsid npm ci', 'setsid -w npm ci', 'env -S "git push"', 'env "-Sgit push"', 'env --split-string="git push"', 'env --split-string "rm price.js"', 'env -i -S "FOO=1 rm" price.js');
 	all_are('runs', '/usr/bin/env node --test', '/usr/bin/timeout 60 npm test', 'sudo -u root npm test', 'env -C /tmp rm nothing', "cd /tmp && env -C '$dir' node --test");
 	all_are('deny', '/usr/bin/env rm price.js', '/usr/bin/timeout 60 npm ci', 'timeout.exe 60 rm price.js', 'sudo -u root rm price.js', 'sudo --user root rm price.js', '/usr/bin/sudo -n rm price.js', '/usr/bin/time -p rm price.js', '/usr/bin/nohup rm price.js',
 		"cd /tmp && env -C '$dir' rm price.js", "cd /tmp && env --chdir='$dir' rm price.js", 'env -C "$X" rm price.js', 'env -C /tmp rm x && rm price.js', 'env -C /tmp node --test > out.txt', 'docker-compose up');

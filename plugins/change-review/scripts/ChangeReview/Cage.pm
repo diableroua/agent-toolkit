@@ -1,7 +1,9 @@
 package ChangeReview::Cage;
 
-# Decides which shell commands the agents of this plugin may run. They work in
-# a copy of the code. This stops mistakes, not a program bent on getting out.
+# Decides which shell commands the agents of the review before a merge may run.
+# They work in a copy of the code; the reviewer of one task does not, and has
+# rules of its own in TaskRules. This stops mistakes, not a program bent on
+# getting out.
 
 use strict;
 use warnings;

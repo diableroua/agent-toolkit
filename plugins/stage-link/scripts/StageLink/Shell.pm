@@ -33,7 +33,9 @@ my %STARTER = (
 	env => qr/^(?:-[uC]|--unset|--chdir)\z/,
 	sudo => qr/^(?:-[ugpCDRTUrt]|--(?:user|group|prompt|close-from|chdir|chroot|command-timeout|other-user|role|type))\z/,
 	time => qr/^(?:-[fo]|--format|--output)\z/,
+	stdbuf => qr/^(?:-[ioe]|--input|--output|--error)\z/,
 	nohup => qr/(?!)/,
+	setsid => qr/(?!)/,
 );
 
 # The program a command really starts and its arguments, without what only
@@ -48,7 +50,12 @@ sub program {
 			|| $first =~ /^[A-Za-z_]\w*\+?=/) { shift @words }
 		elsif (my $valued = $STARTER{$name}) {
 			shift @words;
-			while (@words && $words[0] =~ /^-/) { shift @words if shift(@words) =~ $valued }
+			while (@words && $words[0] =~ /^-/) {
+				my $option = shift @words;
+				# env -S "git push" has the command in one word.
+				if ($name eq 'env' && $option =~ /^(?:-S|--split-string(?:=|\z))(.*)/s) { unshift @words, split ' ', length $1 ? $1 : shift(@words) // '' }
+				elsif ($option =~ $valued) { shift @words }
+			}
 			# The time.
 			shift @words if $name eq 'timeout';
 		}
@@ -144,6 +151,9 @@ sub read_list {
 				for my $mark (splice @heredocs) { /\G.*?^\t*\Q$mark\E[ \t]*\r?$/gcms or pos = length }
 			}
 			elsif (/\G(?:&&|\|\||[;|&])/gc) { $end_command->() }
+			# (( i > 3 )) compares too. Two words side by side are no arithmetic, but a
+			# command that sh runs in a subshell of a subshell.
+			elsif (!$ps && /\G\(\((?![^()]*[\w\]]\s+[\w\$])[\w\s\$?#<>=!+*\/%&|^~,:;\[\]-]*[\w\]?#+-]\s*\)\)/gc) { $add->($UNKNOWN) }
 			elsif (/\G\(/gc) {
 				$end_command->();
 				$nested->(')', {%$scope});
