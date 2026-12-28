@@ -12,7 +12,7 @@ package ChangeReview::TaskRules;
 # here-document or a $(...) in the text of one, a cd that never happens, as in
 # "false && cd X; rm y", and variables that make a test update its snapshots.
 # Comparisons behind && or in parentheses inside [[ ]], and arithmetic with
-# parentheses of its own, may be refused though harmless.
+# parentheses, quotes or a ${...} in it, may be refused though harmless.
 
 use strict;
 use warnings;
