@@ -78,18 +78,29 @@ sub nested {
 
 sub read_list {
 	my ($s, $scope, $end) = @_;
-	my (@words, $word, $skip, @heredocs);
+	my (@words, $word, $skip, $test, @heredocs);
 	my $ps = $s->{ps};
 	my $add = sub { $word = ($word // '') . $_[0] };
+	my $end_command;
 	my $end_word = sub {
+		my $done;
 		if (defined $word) {
-			if (!$skip) { push @words, $word }
+			if (!$skip) {
+				# After [[ ]] the next command may begin at once: "if [[ -f x ]] then rm x".
+				$test = 1 if !$ps && $word eq '[[' && "@words" =~ /^(?:(?:if|elif|while|until|then|else|do|time|!|\{)(?: |\z))*\z/;
+				$done = $test && $word eq ']]';
+				push @words, $word;
+			}
 			elsif ($skip eq 'output' && $scope->{redirect}) { $scope->{redirect}->($word, $scope) }
 			$skip = 0;
 		}
 		undef $word;
+		if ($done) {
+			$test = 0;
+			$end_command->();
+		}
 	};
-	my $end_command = sub {
+	$end_command = sub {
 		$end_word->();
 		$skip = 0;
 		$s->{handler}->([@words], $scope) if @words;
@@ -150,7 +161,11 @@ sub read_list {
 			elsif (/\G(?:&&|\|\||[;|&])/gc) { $end_command->() }
 			# (( i > 3 )) compares too. Two words side by side are no arithmetic, but a
 			# command that sh runs in a subshell of a subshell.
-			elsif (!$ps && /\G\(\((?![^()]*[\w\]]\s+[\w\$])[\w\s\$?#<>=!+*\/%&|^~,:;\[\]-]*[\w\]?#+-]\s*\)\)/gc) { $add->($UNKNOWN) }
+			elsif (!$ps && /\G\(\((?![^()]*[\w\]]\s+[\w\$])[\w\s\$?#<>=!+*\/%&|^~,:;\[\]-]*[\w\]?#+-]\s*\)\)/gc) {
+				$add->($UNKNOWN);
+				# As after [[ ]]. But !((a|b)) is a pattern for names.
+				$end_command->() if $word !~ /[?*+\@!]\0\z/;
+			}
 			elsif (/\G\(/gc) {
 				$end_command->();
 				$nested->(')', {%$scope});

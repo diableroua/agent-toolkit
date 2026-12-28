@@ -97,6 +97,13 @@ part 'tests and checks' => sub {
 };
 
 part 'writing' => sub {
+	# After (( )) and [[ ]] a word like "then" needs no semicolon.
+	all_are('runs', 'if (( 3 > 2 )) then echo x; fi', 'for ((i=0;i<3;i++)) do echo $i; done', 'for((i=0;i<3;i++)) { echo $i; }', 'if [[ 2 > 1 ]] then npm test; fi', 'if [[ -f x && -f y ]] then npm test; fi', 'echo ]] rm price.js', 'echo "))" rm price.js', '[[ -f x ]] || echo x');
+	all_are('deny', 'if (( 3 > 2 )) then rm price.js; fi', 'if((3>2))then rm price.js; fi', 'while (( i > 3 )) do rm price.js; done', 'for ((i=0;i<3;i++)) do rm price.js; done', 'for((i=0;i<3;i++)) { rm price.js; }', 'if (( (i) > 3 )) then rm price.js; fi',
+		'if [[ 2 > 1 ]] then rm price.js; fi', 'if [[ -f x ]] then rm price.js; fi', 'if [[ -f x && -f y ]] then rm price.js; fi', 'if [[ ( -f x ) ]] then rm price.js; fi', 'until [[ -f x ]] do rm price.js; done', 'if true; then [[ -f x ]] && rm price.js; fi',
+		'(( 3 > 2 )) || rm price.js', '(( 3 > 2 ))>price.js', '[[ -f x ]] || rm price.js', '[[ -f x && -f y ]] > price.js',
+		# Here the parentheses are a pattern for names, and the command goes on.
+		'touch /tmp/!((a|b)) price.js');
 	all_are('runs', '(( 3 > 2 ))', 'if (( $? > 0 )); then echo failed; fi', '(( i > 3 )) && echo x', 'for ((i = 9; i > 3; i--)); do echo $i; done', '((a[1] > 2 && b >= 3))');
 	all_are('deny', '( (rm price.js) )', '((rm price.js))', '((rm web))', '((rm -rf web))', '((rm -rf *))', '((git stash))', '((rm price.js); echo x)', '(( $(echo 1 > price.js) > 2 ))', '(( 3 > 2 )) > price.js', '(( 3 > 2 )) && echo 1 > price.js');
 	{
