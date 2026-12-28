@@ -5,7 +5,11 @@ package ChangeReview::TaskRules;
 # mutate.pl. This stops mistakes, not a program bent on doing harm: it reads the
 # command, not what a script or a test does. So a script of a package that
 # writes, as "npm run format" may, stays open, and so does a tool that the list
-# of rewriting tools below does not name.
+# of rewriting tools below does not name. Not seen either: files that sort -o,
+# tar, unzip or find -fprint write, cargo clean, make install, npm login, npm
+# pkg set, what cmd /c runs, a $(...) in the text of a here-document, and
+# variables that make a test update its snapshots. Comparisons with && or
+# parentheses inside [[ ]] or (( )) may be refused though harmless.
 
 use strict;
 use warnings;
@@ -29,11 +33,13 @@ my $ADVICE = 'use "${TMPDIR:-/tmp}/NAME"';
 my %READS = map { $_ => 1 } qw(status diff log show blame grep ls-files ls-tree cat-file rev-parse rev-list merge-base describe);
 my %DELETES = map { $_ => 1 } qw(rm rmdir del rd remove-item unlink shred rimraf);
 my %WRITES = (%WRITER, mkdir => 1);
-my %MANAGER = (%INSTALLER, map { $_ => 1 } qw(yarnpkg pipenv pdm hatch rye));
+# playwright is a test tool, but installs browsers.
+my %MANAGER = (%INSTALLER, map { $_ => 1 } qw(yarnpkg pipenv pdm hatch rye playwright));
 my %FETCHES = map { $_ => 1 } qw(pnpx bunx uvx pipx);
+my %OUTSIDE = (%FORBIDDEN, 'docker-compose' => 1);
 
 # What changes packages, beside the words that installs() knows.
-my %CHANGES = map { $_ => 1 } qw(uninstall un rm unlink up upgrade prune dedupe rebuild unpublish it cit clean-install install-test install-ci-test download lock);
+my %CHANGES = map { $_ => 1 } qw(uninstall un rm unlink up upgrade prune dedupe rebuild unpublish it cit clean-install install-test install-ci-test install-deps download lock);
 my $CHANGES = qr{^(?:(?:npm|pnpm|yarn|bun|poetry) version \S|npm audit fix|go mod (?:tidy|vendor|edit|init)|uv (?:tool|venv))};
 
 # Tests, linters and formatters that rewrite files of the project: with an
@@ -51,13 +57,30 @@ my %REWRITES_WITH = (
 my $CHECKS = qr/^(?:--check|--check-only|-c|--diff|--verify-no-changes|--version|--help|-h)\z/;
 my %REWRITES_UNLESS_CHECK = map { $_ => 1 } 'black', 'isort', 'rustfmt', 'ruff format', 'cargo fmt', 'cargo fix', 'go fmt', 'go fix', 'deno fmt', 'dotnet format';
 
+my $NONE = qr/(?!)/;
+
 # Options whose value is the next word, so that it is not taken for a file, a
-# command or the name of a script.
+# command or the name of a script. An option without a value must not stand
+# here: it would hide the command behind it. So -n is here for conda and not for
+# uv. Without an entry of its own a manager has that of "manager".
 my %VALUED = (
-	manager => qr/^(?:-F|--filter|-C|--dir|--prefix|--cwd|--workspace|--project|--directory|--manifest-path)\z/,
+	manager => qr/^(?:-F|--filter|-C|--prefix|--cwd|--project|--directory|--manifest-path)\z/,
 	npm => qr/^(?:-w|--workspace|-C|--prefix)\z/,
+	'npm exec' => qr/^(?:-c|--call|--package|-w|--workspace|-C|--prefix)\z/,
+	pnpm => qr/^(?:-[CF]|--(?:dir|filter|filter-prod|env-file|registry|reporter|loglevel|workspace-concurrency|store-dir|state-dir|test-pattern|resume-from))\z/,
+	uv => qr/^(?:-[pifPC]|--(?:python|python-platform|extra|no-extra|group|no-group|only-group|env-file|package|project|directory|config-file|cache-dir|color
+		|index|default-index|index-url|extra-index-url|find-links|index-strategy|keyring-provider|allow-insecure-host|link-mode|resolution|prerelease|fork-strategy|exclude-newer
+		|upgrade-group|config-setting|config-settings-package|(?:no-editable|upgrade|prerelease|exclude-newer|no-sources|reinstall|refresh|no-build|no-binary|no-build-isolation)-package))\z/x,
+	poetry => qr/^(?:-[PC]|--project|--directory)\z/,
+	pipenv => qr/^--(?:python|pypi-mirror)\z/,
+	pdm => qr/^(?:-[pkc]|--project|--skip|--config|--venv)\z/,
+	hatch => qr/^(?:-[ep]|--env|--project|--data-dir|--cache-dir|--config)\z/,
+	'hatch run' => $NONE,
+	rye => qr/^--pyproject\z/,
+	conda => qr/^(?:-[np]|--name|--prefix|--cwd)\z/,
 	npx => qr/^(?:-p|--package|-c|--call|-w|--workspace)\z/,
-	xargs => qr/^-[InPLdsaE]\z/,
+	python => qr/^-[WX]\z/,
+	xargs => qr/^(?:-[InPLdsaEJRS]|--(?:max-args|max-procs|max-chars|delimiter|arg-file|process-slot-var))\z/,
 	sed => qr/^(?:-l|-\w*[ef]|--expression|--file)\z/,
 	cp => qr/^-S\z/, mv => qr/^-S\z/,
 	touch => qr/^(?:-[dtr]|--date|--reference)\z/,
@@ -66,7 +89,6 @@ my %VALUED = (
 	mkdir => qr/^-m\z/,
 	patch => qr/^-[ipdDBFrVYz]\z/,
 );
-my $NONE = qr/(?!)/;
 
 my ($why, $start, %visited, %projects, @made);
 
@@ -113,6 +135,15 @@ sub command {
 	return if defined $why || $words->[0] eq 'command' && ($words->[1] // '') =~ /^-[vV]\z/;
 	my ($program, @args) = program(@$words) or return;
 	$program =~ s/\.(?:cmd|bat)\z//;
+	$program =~ s/^pip[\d.]+\z/pip/;
+	# cargo +nightly fmt
+	shift @args if $program eq 'cargo' && ($args[0] // '') =~ /^\+/;
+	# env -C FOLDER rm x
+	my $folder = value_of('-C|--chdir', @$words[0 .. $#$words - @args - 1]);
+	if (defined $folder) {
+		$scope = {%$scope};
+		enter($scope, 'cd', $folder);
+	}
 	return rewriting($program) if rewrites($program, @args);
 
 	if ($program =~ /^(?:cd|chdir|pushd|popd|set-location|push-location|pop-location|sl)\z/) { enter($scope, $program, @args) }
@@ -120,20 +151,23 @@ sub command {
 	elsif ($program eq 'git') { git_command(@args) }
 	elsif ($program eq 'find') { find($scope, @args) }
 	elsif ($program eq 'xargs') {
-		my $placed = grep { /^-I/ } @args;
 		my @rest = after_options($VALUED{xargs}, @args);
+		my $placed = grep { /^(?:-I|--replace)/ } @args[0 .. $#args - @rest];
 		command([@rest, $placed ? () : "\0"], $scope) if @rest;
 	}
 	elsif ($program eq 'npx') {
 		my @rest = after_options($VALUED{npx}, @args);
-		return fetches($program) if !says_no(@args[0 .. $#args - @rest]);
+		my @options = @args[0 .. $#args - @rest];
+		return fetches($program) if !says_no(@options);
+		my $text = value_of('-c|--call', @options);
+		judge($text, 0, {%$scope}) if defined $text;
 		command(\@rest, $scope) if @rest;
 	}
 	elsif ($program eq 'corepack') { ($args[0] // '') =~ /^(?:npm|pnpm|yarn)\z/ ? command(\@args, $scope) : fetches($program) }
 	elsif ($FETCHES{$program}) { fetches($program) }
 	elsif ($MANAGER{$program}) { manager($scope, $program, @args) }
 	elsif ($program =~ /^(?:python[\d.]*|py)\z/) {
-		shift @args while @args && $args[0] =~ /^-/ && $args[0] ne '-m';
+		while (@args && $args[0] =~ /^-/ && $args[0] ne '-m') { shift @args if shift(@args) =~ $VALUED{python} }
 		command([@args[1 .. $#args]], $scope) if @args > 1 && $args[0] eq '-m';
 	}
 	elsif ($program eq 'mutate.pl') {
@@ -150,7 +184,7 @@ sub command {
 	}
 	elsif ($DELETES{$program}) { written($scope, $_, 1) for operands($NONE, @args) }
 	elsif ($WRITES{$program}) { writer($scope, $program, @args) }
-	elsif ($FORBIDDEN{$program}) {
+	elsif ($OUTSIDE{$program}) {
 		refuse("$program is not for this review, which uses no network, containers, services or other agents: check by reading and by the tests, and say what stays open.");
 	}
 }
@@ -258,8 +292,14 @@ sub manager {
 		return fetches('npm exec') if !says_no(defined $end ? @args[0 .. $end] : @args);
 	}
 	if ($verb eq 'exec' || $verb eq 'run' && $program =~ m{^(?:uv|poetry|pipenv|pdm|hatch|rye|conda)\z}) {
-		my @inner = after_options($NONE, @rest[1 .. $#rest]);
-		command(\@inner, $scope) if @inner;
+		my @inner = after_options($VALUED{"$program $verb"} // $VALUED{$program} // $NONE, @rest[1 .. $#rest]);
+		my @options = @args[0 .. $#args - @inner];
+		return fetches("$program run --with") if $program eq 'uv' && grep { m{^(?:-w|--with(?:-requirements|-editable)?)(?:=|\z)} } @options;
+		my $text = $program eq 'npm' ? value_of('-c|--call', @options) : undef;
+		judge($text, 0, {%$scope}) if defined $text;
+		# These give all the words to a shell.
+		if ($program eq 'bun' || $program eq 'pnpm' && grep { m{^(?:-c|--shell-mode)\z} } @options) { judge("@inner", 0, {%$scope}) }
+		elsif (@inner) { command(\@inner, $scope) }
 		return;
 	}
 	refuse('Install, remove and publish nothing: run what is there, as npm test, pnpm exec NAME or npx --no NAME, and if something is missing, say so.')

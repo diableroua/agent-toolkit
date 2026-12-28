@@ -31,6 +31,9 @@ my %STARTER = (
 	timeout => qr/^(?:-[ks]|--kill-after|--signal)\z/,
 	nice => qr/^(?:-n|--adjustment)\z/,
 	env => qr/^(?:-[uC]|--unset|--chdir)\z/,
+	sudo => qr/^(?:-[ugpCDRTUrt]|--(?:user|group|prompt|close-from|chdir|chroot|command-timeout|other-user|role|type))\z/,
+	time => qr/^(?:-[fo]|--format|--output)\z/,
+	nohup => qr/(?!)/,
 );
 
 # The program a command really starts and its arguments, without what only
@@ -39,13 +42,15 @@ sub program {
 	my @words = @_;
 	while (@words) {
 		my $first = $words[0];
-		if ($first =~ /^(?:if|then|else|elif|do|while|until|!|\{|\}|time|command|exec|nohup|sudo|builtin|-\w+)\z/
+		(my $name = lc $first) =~ s{.*[/\\]}{};
+		$name =~ s/\.exe\z//;
+		if ($first =~ /^(?:if|then|else|elif|do|while|until|!|\{|\}|command|exec|builtin|-\w+)\z/
 			|| $first =~ /^[A-Za-z_]\w*\+?=/) { shift @words }
-		elsif (my $valued = $STARTER{$first}) {
+		elsif (my $valued = $STARTER{$name}) {
 			shift @words;
 			while (@words && $words[0] =~ /^-/) { shift @words if shift(@words) =~ $valued }
 			# The time.
-			shift @words if $first eq 'timeout';
+			shift @words if $name eq 'timeout';
 		}
 		else { last }
 	}
@@ -108,12 +113,15 @@ sub read_list {
 					if (/\G"/gc) { last }
 					elsif ($ps && /\G`(.)/gcs) { $add->($1) }
 					elsif (!$ps && /\G\\(["\\\$`])/gc) { $add->($1) }
+					elsif (!$ps && /\G\$\(\([^()`]*\)\)/gc) { $add->($UNKNOWN) }
 					elsif (/\G\$\(/gc) { $nested->(')', {%$scope}); $add->($UNKNOWN) }
 					elsif (!$ps && /\G`([^`]*)`/gc) { run_through($1, $ps, {%$scope}, $s->{handler}); $add->($UNKNOWN) }
 					elsif (/\G\$(?:\{[^}]*\}|[\w:]+|[?@*#!\$])/gc) { $add->($UNKNOWN) }
 					elsif (/\G(.)/gcs) { $add->($1) }
 				}
 			}
+			# Arithmetic, where > compares.
+			elsif (!$ps && /\G\$\(\([^()`]*\)\)/gc) { $add->($UNKNOWN) }
 			elsif (/\G[\$<>]\(/gc) { $nested->(')', {%$scope}); $add->($UNKNOWN) }
 			elsif (!$ps && /\G`([^`]*)`/gc) { run_through($1, $ps, {%$scope}, $s->{handler}); $add->($UNKNOWN) }
 			elsif (/\G\$(?:\{[^}]*\}|[\w:]+|[?@*#!\$])/gc) { $add->($UNKNOWN) }
@@ -122,6 +130,8 @@ sub read_list {
 				$end_word->();
 				push @heredocs, $1 // $2 // $3;
 			}
+			# So it does between [[ and ]].
+			elsif (!$ps && /\G(?=[<>])/ && ("@words " . ($word // '') . ' ') =~ /^(?:(?:if|elif|while|until|!) )*\[\[ (?!.*\]\] )/s && /\G[<>]/gc) { $end_word->() }
 			elsif (/\G&?[<>]+\|?(?:&[\d-]*)?/gc) {
 				my $sign = $&;
 				undef $word if defined $word && $word =~ /^\d\z/;
