@@ -73,7 +73,7 @@ my %VALUED = (
 		|upgrade-group|config-setting|config-settings-package|(?:no-editable|upgrade|prerelease|exclude-newer|no-sources|reinstall|refresh|no-build|no-binary|no-build-isolation)-package))\z/x,
 	poetry => qr/^(?:-[PC]|--project|--directory)\z/,
 	pipenv => qr/^--(?:python|pypi-mirror)\z/,
-	pdm => qr/^(?:-[pkc]|--project|--skip|--config|--venv)\z/,
+	pdm => qr/^(?:-[pkc]|--project|--skip|--config|--venv|--env|--env-file|--working-dir)\z/,
 	hatch => qr/^(?:-[ep]|--env|--project|--data-dir|--cache-dir|--config)\z/,
 	'hatch run' => $NONE,
 	rye => qr/^--pyproject\z/,
