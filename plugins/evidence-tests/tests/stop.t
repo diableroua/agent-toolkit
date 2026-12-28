@@ -58,11 +58,14 @@ subtest 'stopped by a signal' => sub {
 
 subtest 'killed at once' => sub {
 	my $dir = project();
-	my $pid = hanging($dir);
+	# Long enough for the six scripts below, also on a busy computer.
+	my $pid = hanging($dir, 60);
 	my ($busy, $code) = mutate($dir, mutant('< 10', '> 10'));
 	isnt($code, 0, 'a second run in the same project is refused');
 	like($busy, qr/^Another mutation run is at work/, 'with the reason');
-	like((run($dir, '', '--recover'))[0], qr/^A mutation run is still at work on/, 'a run that is at work is left alone');
+	my ($told) = run($dir, '', '--recover');
+	like($told, qr/^A mutation run is still at work on/, 'a run that is at work is left alone');
+	like($told, qr/--data ".*plugin data" --recover --stop all/, 'and how to end it, with the folder of this plugin');
 	like((run($_, '', '--recover', '--hook', 'SessionStart'))[0], qr/still at work on/, 'a session that starts in this project hears of it') for $dir, other_name($dir);
 	is((run(project(), '', '--recover', '--hook', 'SessionStart'))[0], '', 'one in another project does not');
 	like(read_file("$dir/limit.pl"), qr/< 10/, 'with its mutant');
@@ -74,6 +77,9 @@ subtest 'killed at once' => sub {
 	require JSON::PP;
 	my $said = JSON::PP->new->utf8->decode($out);
 	like($said->{systemMessage}, qr/Restored .*my shop \x{436}\x{e9} .*limit\.pl, which an interrupted/, 'the hook tells the user');
+	like($said->{systemMessage}, qr/^Mutation run: /, 'as the script, which more than one plugin has');
+	like($said->{systemMessage}, qr/\nData folder: .*plugin data$/, 'with the folder that says whose run it was');
+	unlike($said->{systemMessage}, qr/evidence-tests:/, 'not as one plugin');
 	is($said->{hookSpecificOutput}{additionalContext}, $said->{systemMessage}, 'and Claude');
 	is(read_file("$dir/limit.pl"), $LIMIT, 'the file is as it was');
 	is((run($top, '', '--recover', '--hook', 'SessionStart'))[0], '', 'then the hook is silent');
@@ -179,6 +185,69 @@ subtest 'stopped by a request' => sub {
 	mkdir "$dir/lib";
 	ok(main::works_in($dir, $dir) && main::works_in($dir, "$dir/lib"), 'without git an agent works in its folder and below');
 	ok(!main::works_in("$dir/lib", $dir) && !main::works_in($dir, "$dir two"), 'and nowhere else');
+};
+
+# A session often stays in the main folder while its agent works in a worktree.
+subtest 'an agent in another worktree' => sub {
+	require JSON::PP;
+	local $ENV{CLAUDE_CODE_SESSION_ID} = 'one';
+	my $main = project();
+	my $tree = project();
+	rmdir "$tree/.git";
+	write_file("$tree/.git", 'gitdir: elsewhere');
+	mkdir "$tree/lib";
+	my $history = "$top/worktree history.jsonl";
+	my $json = JSON::PP->new->utf8->canonical;
+	my $says = sub {
+		my ($folder) = @_;
+		utf8::decode($folder);
+		write_file($history, $json->encode({ input => { command => "cd \"$folder\" && perl mutate.pl --file limit.pl" } }) . "\n");
+	};
+	my $call = sub {
+		my $cwd = $main;
+		chomp($cwd = `cygpath -w '$cwd'`) if $WINDOWS;
+		utf8::decode($cwd);
+		run($main, $json->encode({ agent_transcript_path => $history, cwd => $cwd }), '--recover', '--stop', '--hook', 'SubagentStop', '--wait', @_);
+	};
+	my $pid = hanging($tree, 60);
+	for my $other ("$tree-2", "$tree copy", "$tree.old", $main) {
+		$says->($other);
+		$call->(0.2);
+		my @asked = glob "'$data/running'/*/stop";
+		ok(!@asked && read_file("$tree/limit.pl") =~ /< 10/, 'a run goes on when the history names only ' . ($other =~ s{.*/}{}r));
+	}
+	$says->($tree);
+	$call->(10);
+	is(read_file("$tree/limit.pl"), $LIMIT, 'one in a worktree that the history names is ended, and the file is back');
+	waitpid $pid, 0;
+	is($? >> 8, 130, 'the run has ended itself');
+
+	require $SCRIPT;
+	my $project = main::real($tree);
+	my %way = ('as it is here' => $project);
+	if ($WINDOWS) {
+		chomp($way{'with / and a drive'} = `cygpath -m '$tree'`);
+		chomp($way{'with \\ and a drive'} = `cygpath -w '$tree'`);
+		$way{'as Git Bash writes a drive'} = $way{'with / and a drive'} =~ s{^(\w):}{/\l$1}r;
+	}
+	my $named = sub {
+		my ($command) = @_;
+		utf8::decode($command);
+		return main::names_folder($json->encode({ command => $command }), $project);
+	};
+	for my $how (sort keys %way) {
+		my $way = $way{$how};
+		ok($named->($_), "$how: " . s/\n/ and a new line/r) for "cd \"$way\" && ls", "cd '$way' && ls", "cd $way && ls", "cd $way; ls", "Folder: $way\n", "Work in $way.", "cat \"$way/lib/a.pl\"", $way;
+		ok($named->("cat \"$way\\lib\\a.pl\""), "$how: a file inside, with \\") if $WINDOWS;
+		ok(!$named->($_), "$how, not: $_") for "cd \"$way-2\"", "cd '$way 2'", "cd \"$way copy\"", "cd $way.old", "cd ${way}0", "cd $way/../other";
+	}
+	# A worktree that lies inside is a project of its own.
+	make_path("$tree/worktrees/two");
+	write_file("$tree/worktrees/two/.git", 'gitdir: elsewhere');
+	ok(!$named->("cd \"$project/worktrees/two\" && ls"), 'a worktree inside the project is not the project');
+	ok(!$named->("cat $project/worktrees/two/lib/a.pl"), 'nor is a file in it');
+	ok($named->("ls $project/worktrees"), 'the folder that holds it is');
+	ok(!main::names_folder('{"command":"ls /"}', ''), 'a run without a project is named by nobody');
 };
 
 subtest 'the hooks' => sub {

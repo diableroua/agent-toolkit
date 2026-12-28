@@ -15,11 +15,25 @@ our $UNKNOWN = "\0";
 
 # Calls $handler->(\@words, $scope) for each command in order. $scope is a hash
 # that lives as long as the shell: a subshell gets a copy.
+# If it has a code reference as {redirect}, that is called with the target and
+# $scope for each redirection of output to a file.
 sub run_through {
 	my ($text, $powershell, $scope, $handler) = @_;
 	my $state = { text => $text, at => 0, ps => $powershell, handler => $handler };
 	read_list($state, $scope, '') while $state->{at} < length $text;
 }
+
+# Programs that start another one, with their options whose value is the next word.
+my %STARTER = (
+	timeout => qr/^(?:-[ks]|--kill-after|--signal)\z/,
+	nice => qr/^(?:-n|--adjustment)\z/,
+	env => qr/^(?:-[uC]|--unset|--chdir)\z/,
+	sudo => qr/^(?:-[ugpCDRTUrt]|--(?:user|group|prompt|close-from|chdir|chroot|command-timeout|other-user|role|type))\z/,
+	time => qr/^(?:-[fo]|--format|--output)\z/,
+	stdbuf => qr/^(?:-[ioe]|--input|--output|--error)\z/,
+	nohup => qr/(?!)/,
+	setsid => qr/(?!)/,
+);
 
 # The program a command really starts and its arguments, without what only
 # stands before it: "FOO=1 sudo /usr/bin/git.exe push" is git, push.
@@ -27,9 +41,21 @@ sub program {
 	my @words = @_;
 	while (@words) {
 		my $first = $words[0];
-		if ($first =~ /^(?:if|then|else|elif|do|while|until|!|\{|\}|time|command|exec|nohup|sudo|env|builtin|-\w+)\z/
+		(my $name = lc $first) =~ s{.*[/\\]}{};
+		$name =~ s/\.exe\z//;
+		if ($first =~ /^(?:if|then|else|elif|do|while|until|!|\{|\}|command|exec|builtin|-\w+)\z/
 			|| $first =~ /^[A-Za-z_]\w*\+?=/) { shift @words }
-		elsif ($first eq 'timeout') { splice @words, 0, 2 }
+		elsif (my $valued = $STARTER{$name}) {
+			shift @words;
+			while (@words && $words[0] =~ /^-/) {
+				my $option = shift @words;
+				# env -S "git push" has the command in one word.
+				if ($name eq 'env' && $option =~ /^(?:-S|--split-string(?:=|\z))(.*)/s) { unshift @words, split ' ', length $1 ? $1 : shift(@words) // '' }
+				elsif ($option =~ $valued) { shift @words }
+			}
+			# The time.
+			shift @words if $name eq 'timeout';
+		}
 		else { last }
 	}
 	return if !@words;
@@ -52,14 +78,29 @@ sub nested {
 
 sub read_list {
 	my ($s, $scope, $end) = @_;
-	my (@words, $word, $skip, @heredocs);
+	my (@words, $word, $skip, $test, @heredocs);
 	my $ps = $s->{ps};
 	my $add = sub { $word = ($word // '') . $_[0] };
+	my $end_command;
 	my $end_word = sub {
-		if (defined $word) { $skip ? ($skip = 0) : push @words, $word }
+		my $done;
+		if (defined $word) {
+			if (!$skip) {
+				# After [[ ]] the next command may begin at once: "if [[ -f x ]] then rm x".
+				$test = 1 if !$ps && $word eq '[[' && "@words" =~ /^(?:(?:if|elif|while|until|then|else|do|time|!|\{)(?: |\z))*\z/;
+				$done = $test && $word eq ']]';
+				push @words, $word;
+			}
+			elsif ($skip eq 'output' && $scope->{redirect}) { $scope->{redirect}->($word, $scope) }
+			$skip = 0;
+		}
 		undef $word;
+		if ($done) {
+			$test = 0;
+			$end_command->();
+		}
 	};
-	my $end_command = sub {
+	$end_command = sub {
 		$end_word->();
 		$skip = 0;
 		$s->{handler}->([@words], $scope) if @words;
@@ -87,12 +128,15 @@ sub read_list {
 					if (/\G"/gc) { last }
 					elsif ($ps && /\G`(.)/gcs) { $add->($1) }
 					elsif (!$ps && /\G\\(["\\\$`])/gc) { $add->($1) }
+					elsif (!$ps && /\G\$\(\([^()`]*\)\)/gc) { $add->($UNKNOWN) }
 					elsif (/\G\$\(/gc) { $nested->(')', {%$scope}); $add->($UNKNOWN) }
 					elsif (!$ps && /\G`([^`]*)`/gc) { run_through($1, $ps, {%$scope}, $s->{handler}); $add->($UNKNOWN) }
 					elsif (/\G\$(?:\{[^}]*\}|[\w:]+|[?@*#!\$])/gc) { $add->($UNKNOWN) }
 					elsif (/\G(.)/gcs) { $add->($1) }
 				}
 			}
+			# Arithmetic, where > compares.
+			elsif (!$ps && /\G\$\(\([^()`]*\)\)/gc) { $add->($UNKNOWN) }
 			elsif (/\G[\$<>]\(/gc) { $nested->(')', {%$scope}); $add->($UNKNOWN) }
 			elsif (!$ps && /\G`([^`]*)`/gc) { run_through($1, $ps, {%$scope}, $s->{handler}); $add->($UNKNOWN) }
 			elsif (/\G\$(?:\{[^}]*\}|[\w:]+|[?@*#!\$])/gc) { $add->($UNKNOWN) }
@@ -101,11 +145,13 @@ sub read_list {
 				$end_word->();
 				push @heredocs, $1 // $2 // $3;
 			}
+			# So it does between [[ and ]].
+			elsif (!$ps && /\G(?=[<>])/ && ("@words " . ($word // '') . ' ') =~ /^(?:(?:if|elif|while|until|!) )*\[\[ (?!.*\]\] )/s && /\G[<>]/gc) { $end_word->() }
 			elsif (/\G&?[<>]+\|?(?:&[\d-]*)?/gc) {
-				my $complete = $& =~ /&[\d-]+\z/;
+				my $sign = $&;
 				undef $word if defined $word && $word =~ /^\d\z/;
 				$end_word->();
-				$skip = !$complete;
+				$skip = $sign =~ /&[\d-]+\z/ ? 0 : $sign =~ />/ ? 'output' : 'input';
 			}
 			elsif (!defined $word && /\G#[^\n]*/gc) { }
 			elsif (/\G\r?\n/gc) {
@@ -113,6 +159,13 @@ sub read_list {
 				for my $mark (splice @heredocs) { /\G.*?^\t*\Q$mark\E[ \t]*\r?$/gcms or pos = length }
 			}
 			elsif (/\G(?:&&|\|\||[;|&])/gc) { $end_command->() }
+			# (( i > 3 )) compares too. Two words side by side are no arithmetic, but a
+			# command that sh runs in a subshell of a subshell.
+			elsif (!$ps && /\G\(\((?![^()]*[\w\]]\s+[\w\$])[\w\s\$?#<>=!+*\/%&|^~,:;\[\]-]*[\w\]?#+-]\s*\)\)/gc) {
+				$add->($UNKNOWN);
+				# As after [[ ]]. But !((a|b)) is a pattern for names.
+				$end_command->() if $word !~ /[?*+\@!]\0\z/;
+			}
 			elsif (/\G\(/gc) {
 				$end_command->();
 				$nested->(')', {%$scope});

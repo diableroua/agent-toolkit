@@ -63,12 +63,13 @@ There is no configuration file. The agent looks in CLAUDE.md, AGENTS.md, guides,
   - by the run itself, after a signal, when its caller has ended, or when it is asked to stop;
   - otherwise by a hook when an agent, a turn or the session ends, when you interrupt with Esc, and when the next session starts; by the next run in the project; and by `/evidence-tests:prove` after its agent. This also covers an agent of your own.
   - By hand: `perl scripts/mutate.pl --data FOLDER --recover --stop all`, where `FOLDER` is the one in `~/.claude/plugins/data/` whose name begins with `evidence-tests`.
-- It puts a file back only if it holds exactly the mutant, or what an own write that failed has left there. Anything else may be your edit, so it stays as it is, with the mutant in it. You are then told where the original and the mutant are, how to compare them, and what to delete when the file is right. Until then no run starts in that project.
+- It puts a file back only if it holds exactly the mutant, or what an own write that failed has left there. Anything else may be your edit, so it stays as it is, with the mutant in it. You are then told where the original and the mutant are, how to compare them, and what to delete when the file is right. Until then no run of this plugin starts in that project.
 - Tests that are red already stop it, and so does output that says that no test ran (`--tests-ran` overrules that). A mutant that does not build, a timeout, and a failure without the expected words do not count as killed. With `--build` it builds once more at the end, so that no mutant stays in what was built.
 - One run at a time in a folder. Two proofs at the same time need two git worktrees: each has its own number, and stopping or ending one leaves the other alone. Their tests must not share a port, a database or another place outside the worktree. Esc and the end of the session stop both.
 
 What it does not protect from:
 
+- change-review has a copy of the script with a data folder of its own. The two do not see each other's runs, so do not start a proof and a task review in one folder at the same time.
 - While a mutant is being tested, the file in your folder is wrong for some seconds. A development server or watcher picks it up, and so would a commit made in that moment. Do not edit the file meanwhile. An edit is kept, but you have to take the mutant out yourself. It is lost only if it is saved in the instant between the last look at the file and the write: usually under a tenth of a millisecond, on a busy computer up to some milliseconds.
 - A computer that stops in the middle of a write can leave a mix of both versions. That is told and not repaired.
 - If Claude Code is killed outright on Windows, a run can go on until it has tried its mutants. It puts the file back after each one. The start of the next session in this project tells you if it is still at work.

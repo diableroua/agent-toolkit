@@ -24,6 +24,16 @@ subtest 'each stage names the next one' => sub {
 	like($typed->{additionalContext}, qr/PLAN/, 'also when the user types it');
 };
 
+subtest 'the review of each task' => sub {
+	my $dir = repo();
+	git($dir, 'checkout', '-q', '-b', 'cart');
+	my $text = told($dir, 'superpowers:subagent-driven-development');
+	like($text, qr/the agent change-review:task-reviewer does it/, 'the build names the reviewer');
+	unlike($text, qr/\{\w+\}/, 'nothing is left unfilled');
+	unlike(told($dir, 'superpowers:subagent-driven-development', agent_id => 'a1'), qr/task-reviewer/, 'not to an agent that builds a part');
+	unlike(told(repo('change-review' => 0), 'superpowers:subagent-driven-development'), qr/task-reviewer/, 'not without change-review');
+};
+
 subtest 'silent' => sub {
 	my $dir = repo();
 	is(told($dir, $_), '', "for $_") for qw(superpowers:test-driven-development review:review-pr tdd:brainstorming simplify);

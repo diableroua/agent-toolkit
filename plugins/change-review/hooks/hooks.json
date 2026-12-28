@@ -1,5 +1,5 @@
 {
-	"description": "Asks before an unreviewed change reaches the default branch, and keeps the reviewers' prompts free of the author's words",
+	"description": "Asks before an unreviewed change reaches the default branch, keeps the reviewers' prompts free of the author's words, and puts back a file that a stopped mutation run has left changed",
 	"hooks": {
 		"PreToolUse": [
 			{
@@ -20,6 +20,67 @@
 						"type": "command",
 						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/guard-prompt.pl\"",
 						"timeout": 10,
+						"onFailure": "continue"
+					}
+				]
+			}
+		],
+		"SubagentStop": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl\" --data \"${CLAUDE_PLUGIN_DATA}\" --recover --hook SubagentStop --stop",
+						"timeout": 15,
+						"onFailure": "continue"
+					}
+				]
+			}
+		],
+		"Stop": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl\" --data \"${CLAUDE_PLUGIN_DATA}\" --recover --hook Stop",
+						"timeout": 15,
+						"onFailure": "continue"
+					}
+				]
+			}
+		],
+		"Interrupt": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl\" --data \"${CLAUDE_PLUGIN_DATA}\" --recover --hook Interrupt --stop",
+						"timeout": 15,
+						"onFailure": "continue"
+					}
+				]
+			}
+		],
+		"SessionEnd": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl\" --data \"${CLAUDE_PLUGIN_DATA}\" --recover --hook SessionEnd --stop --wait 1",
+						"timeout": 15,
+						"onFailure": "continue"
+					}
+				]
+			}
+		],
+		"SessionStart": [
+			{
+				"matcher": "startup|resume",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "perl \"${CLAUDE_PLUGIN_ROOT}/scripts/mutate.pl\" --data \"${CLAUDE_PLUGIN_DATA}\" --recover --hook SessionStart",
+						"timeout": 15,
 						"onFailure": "continue"
 					}
 				]

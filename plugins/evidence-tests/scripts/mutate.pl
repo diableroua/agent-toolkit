@@ -549,7 +549,7 @@ sub not_restored {
 	return "NOT RESTORED: $there, because $why. It may still hold a mutant.\n"
 		. "  What the mutant and the edits changed: git diff --no-index \"$copies/original\" \"$there\"\n"
 		. "  What only the edits changed:           git diff --no-index \"$copies/mutant\" \"$there\"\n"
-		. "  Take the mutant out of the file and keep the edits. Then delete the folder $copies: until then no mutation run starts in this project.";
+		. "  Take the mutant out of the file and keep the edits. Then delete the folder $copies: until then no mutation run of this plugin starts in this project.";
 }
 
 sub recover_all {
@@ -569,7 +569,7 @@ sub recover_all {
 		}
 		if (!$lock) {
 			push @said, $asked ? "The mutation run on $name was asked to stop and puts the file back when it does."
-				: $near ? "A mutation run is still at work on $name. It puts the file back itself. If nobody waits for it, end it with --recover --stop all."
+				: $near ? "A mutation run is still at work on $name. It puts the file back itself. If nobody waits for it, end it with --data \"" . native($opt{data}) . "\" --recover --stop all."
 				: "Another mutation run is at work in another folder, on $name. It has nothing to do with this one: leave it alone."
 				if $asked || !$opt{hook} || $opt{hook} eq 'SessionStart' && $near;
 			next;
@@ -593,7 +593,8 @@ sub recover_all {
 	return 0 if !@said;
 	require JSON::PP;
 	# Paths are bytes here, and in JSON they are letters.
-	my $text = 'evidence-tests: ' . join "\n", map { utf8::decode($_); $_ } @said;
+	# The folder says whose run it was: another plugin may have this script too.
+	my $text = 'Mutation run: ' . join "\n", map { utf8::decode($_); $_ } @said, 'Data folder: ' . native($opt{data});
 	print JSON::PP->new->utf8->canonical->encode({
 		systemMessage => $text,
 		# After the end of an agent such words would set it to work again.
@@ -606,7 +607,8 @@ sub recover_all {
 # or to this session and this folder, because another agent of the session may be
 # at work in another worktree. The end of the session or of its turn ends all of
 # them. The end of an agent ends its own: its history names the proof, or it
-# works in the same project and names this script and the file.
+# names this script and the file, and the agent works in the project of the run or
+# its history names that folder, as when it went to another worktree by cd.
 sub not_needed {
 	my ($run, $near, $ended) = @_;
 	return 1 if $opt{stop} eq 'all';
@@ -618,9 +620,44 @@ sub not_needed {
 	return 1 if $opt{hook} ne 'SubagentStop';
 	my ($dir, $history) = @{ $ended // return 0 };
 	return index($history, $run->{proof}) >= 0 if length($run->{proof} // '');
-	return 0 if !works_in($dir, $run->{project} // '');
 	(my $given = $run->{given} // return 0) =~ s/([\\"])/\\$1/g;
-	return index($history, 'mutate.pl') >= 0 && index($history, $given) >= 0;
+	return 0 if index($history, 'mutate.pl') < 0 || index($history, $given) < 0;
+	my $project = $run->{project} // '';
+	return works_in($dir, $project) || names_folder($history, $project);
+}
+
+# Whether the history of an agent names the folder of a project, or a folder
+# inside it that belongs to no other repository. The history is JSON, so there a
+# backslash of Windows is doubled.
+sub names_folder {
+	my ($history, $project) = @_;
+	return 0 if $project eq '';
+	my @names = ($project);
+	if ($WINDOWS) {
+		my $native = native($project);
+		push @names, $native, $native =~ s{^(\w):}{/$1}r;
+	}
+	utf8::decode($history);
+	s{\\\\}{/}g, s{/{2,}}{/}g for $history;
+	for my $name (@names) {
+		utf8::decode(my $wanted = $name =~ s{/{2,}}{/}gr);
+		while ($history =~ /\Q$wanted\E((?:\/[^\/\\"'`\s;&|()<>,:]+)*)/gi) {
+			my ($from, $to, $rest) = ($-[0], $+[0], $1);
+			# The name ends here: x/shop-2 is not x/shop.
+			my $next = substr $history, $to, 2;
+			next if $next !~ /^(?:\z|[\/\\"'`\s;&|()<>,:]|\.(?![\w.-]))/ || $rest =~ m{/\.\.(?:/|\z)};
+			# Between quotes a blank is part of the name.
+			next if $rest eq '' && $next =~ /^\s/ && $from > 1 && substr($history, $from - 2, 2) =~ /\\"|'\z/;
+			my ($inside, $other) = ($project, 0);
+			for my $part (grep { length } split m{/}, $rest) {
+				utf8::encode($part);
+				$inside .= "/$part";
+				$other ||= -e "$inside/.git";
+			}
+			return 1 if !$other;
+		}
+	}
+	return 0;
 }
 
 # The folder and the history of the agent that has ended, as a hook is told.

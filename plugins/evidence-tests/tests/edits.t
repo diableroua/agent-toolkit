@@ -20,6 +20,7 @@ subtest 'an edit of the user meanwhile' => sub {
 	is($code, 3, 'the run ends as failed');
 	like($out, qr/^NOT RESTORED: .*limit\.pl, because it holds neither the original nor the mutant/m, 'and says so');
 	is(read_file("$dir/limit.pl"), 'mine', 'the edit is not overwritten');
+	like($out, qr/until then no mutation run of this plugin starts in this project\./, 'whose runs have to wait');
 	my ($folder) = $out =~ m{Then delete the folder (.*): until};
 	is(read_file("$folder/original"), $LIMIT, 'the original is where the message says');
 	($out, $code) = mutate($dir, mutant('mine', 'yours'));

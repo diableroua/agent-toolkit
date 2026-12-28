@@ -1,10 +1,12 @@
 #!/usr/bin/env perl
 
 # PreToolUse hook for Bash and PowerShell. First, it keeps the agents of this
-# plugin inside their copy of the code (see ChangeReview::Cage). Second, it asks for confirmation when a command
-# brings commits without a passed review into the default branch: git merge,
-# git push, gh pr merge. Says nothing in every other case, its own errors
-# included: a guard that breaks ordinary work gets switched off.
+# plugin inside their copy of the code (see ChangeReview::Cage), and the one that
+# works in the project to reading and testing (see ChangeReview::TaskRules).
+# Second, it asks for confirmation when a command brings commits without a
+# passed review into the default branch: git merge, git push, gh pr merge. Says
+# nothing in every other case, its own errors included: a guard that breaks
+# ordinary work gets switched off.
 
 use strict;
 use warnings;
@@ -16,6 +18,12 @@ local $/ = undef;
 my $input = <STDIN> // '';
 $/ = "\n";
 if ($input =~ /"agent_type"\s*:\s*"change-review:/) {
+	my $call = eval { require JSON::PP; JSON::PP->new->utf8->decode($input) } // {};
+	if (($call->{agent_type} // '') eq 'change-review:task-reviewer') {
+		require ChangeReview::TaskRules;
+		print ChangeReview::TaskRules::answer($input);
+		exit 0;
+	}
 	require ChangeReview::Cage;
 	print ChangeReview::Cage::answer($input);
 	exit 0;
