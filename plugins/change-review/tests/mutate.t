@@ -88,4 +88,57 @@ PERL
 	is(read_file("$dir/price.js"), $price, 'and the file is as it was');
 };
 
+# The session stays in the main folder, and its agent works in a linked worktree.
+subtest 'an agent that works in another worktree' => sub {
+	my $main = repo();
+	my $tree = "$main/../tree";
+	git($main, 'worktree', 'add', '-q', $tree, '-b', 'task');
+	my $data = "$main/../data";
+	my $price = read_file("$tree/price.js");
+	write_file("$tree/wait.pl", <<'PERL');
+open my $in, '<', 'price.js' or die;
+exit 0 if <$in> =~ /= 1;/;
+open my $out, '>', '../hangs' or die;
+print {$out} $$;
+close $out;
+sleep 60;
+PERL
+	write_file("$tree/../input", "<<<<<<< a wrong price\n= 1;\n=======\n= 2;\n>>>>>>>\n");
+	local $ENV{CLAUDE_CODE_SESSION_ID} = 'one';
+	my $pid = fork // die;
+	if (!$pid) {
+		chdir $tree;
+		open STDIN, '<', '../input';
+		open STDOUT, '>', '../said';
+		open STDERR, '>&', \*STDOUT;
+		exec $^X, "$SCRIPTS/mutate.pl", '--data', $data, '--file', 'price.js', '--', $^X, 'wait.pl';
+	}
+	if (!ok(wait_for(sub { -s "$tree/../hangs" }), 'the test hangs on the mutant')) {
+		kill 'KILL', $pid;
+		diag(read_file("$tree/../said") // 'it said nothing');
+		return;
+	}
+
+	my ($command) = map { $_->{command} } map { @{ $_->{hooks} } } @{ hooks($root)->{SubagentStop} // [] };
+	$command =~ s/\$\{CLAUDE_PLUGIN_ROOT\}/$root/;
+	$command =~ s/\$\{CLAUDE_PLUGIN_DATA\}/$data/;
+	# The end of an agent whose history names the given folder.
+	my $ends = sub {
+		my ($folder) = @_;
+		my $json = JSON::PP->new->utf8->canonical;
+		write_file("$main/../history.jsonl", $json->encode({ input => { command => "cd \"$folder\" && perl mutate.pl --file price.js" } }) . "\n");
+		write_file("$main/../call", $json->encode({ agent_transcript_path => "$main/../history.jsonl", cwd => $main }));
+		return `cd '$main' && $command <../call 2>&1`;
+	};
+	# Git names a worktree as Claude Code writes paths.
+	my ($linked) = git($main, 'worktree', 'list', '--porcelain') =~ m{^worktree (.*/tree)$}m;
+	is($ends->("$linked-2"), '', 'an agent that names another folder says nothing');
+	like(read_file("$tree/price.js"), qr/= 2;/, 'and the run goes on');
+	like($ends->($linked), qr/Stopped the mutation run on .*price\.js/, 'the end of the agent that names the worktree ends it');
+	is(read_file("$tree/price.js"), $price, 'and the file is back');
+	waitpid $pid, 0;
+	is($? >> 8, 130, 'the run has ended itself');
+	kill 'KILL', read_file("$tree/../hangs");
+};
+
 done_testing;
